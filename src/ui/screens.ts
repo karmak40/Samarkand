@@ -9,6 +9,7 @@ import {
   achievementName,
   type AchievementDef,
 } from '../progression/achievements';
+import { ascensionRungName } from '../progression/ascension';
 import { type Curse, getCurse } from '../progression/curses';
 import { dailySeed, formatCountdown, secondsUntilNextDaily, seedLabel } from '../progression/daily';
 import { type Mutation } from '../progression/evolution';
@@ -662,6 +663,8 @@ export function drawResults(
     earned: readonly AchievementDef[];
     /** Set only for a Horde run — swaps the "N settlements" copy for wave/level wording. */
     horde?: { level: number; wave: number; newRecord?: boolean };
+    /** The rung the run was played on, and the rung its victory opened, if any. */
+    ascension?: { level: number; opened: number | null };
   } = { daily: false, earned: [] },
   view: ResultsView = newResultsView(),
 ): ResultsAction {
@@ -698,7 +701,18 @@ export function drawResults(
 
   // The seed, so a run worth talking about can be handed to someone else — except
   // after a Horde personal best, which is the news worth that line instead.
-  if (context.horde?.newRecord) {
+  const opened = context.ascension?.opened ?? null;
+  if (opened !== null) {
+    ui.fittedText(t('results.ascensionOpened', { level: opened }), ui.width / 2, 108, {
+      size: 13,
+      color: PALETTE.gold,
+      align: 'center',
+      baseline: 'middle',
+      bold: true,
+      letterSpacing: 2,
+      maxWidth: ui.width - 48,
+    });
+  } else if (context.horde?.newRecord) {
     ui.fittedText(t('results.hordeRecord', { level: context.horde.level }), ui.width / 2, 108, {
       size: 13,
       color: PALETTE.gold,
@@ -712,7 +726,9 @@ export function drawResults(
     ui.fittedText(
       context.daily
         ? t('results.dailySeed', { seed: seedLabel(tracker.seed) })
-        : t('results.seed', { seed: seedLabel(tracker.seed) }),
+        : tracker.ascension > 0
+          ? t('results.seedAscension', { seed: seedLabel(tracker.seed), level: tracker.ascension })
+          : t('results.seed', { seed: seedLabel(tracker.seed) }),
       ui.width / 2,
       108,
       {
@@ -1141,6 +1157,7 @@ export type MenuAction =
   | 'start'
   | 'daily'
   | 'horde'
+  | 'ascension'
   | 'stats'
   | 'lair'
   | 'trials'
@@ -1186,8 +1203,9 @@ export function drawMainMenu(ui: Ui, meta: MetaProgress, time: number, touchActi
   // The body is named on the hunt button itself, so the choice is visible from the
   // title screen even though it is made in the lair. A pending checkpoint takes
   // over that same line — it's the more useful thing to tell the player about
-  // right before they commit to the next hunt.
-  const huntSub = meta.hasCheckpoint
+  // right before they commit to the next hunt — but only one this hunt would
+  // actually resume: a checkpoint from another rung is dropped, not continued.
+  const huntSub = meta.canResumeCheckpoint
     ? t('menu.huntResume', {
         name: meta.species.name,
         biome: t(`menu.biome.${meta.checkpointBiome}`),
@@ -1205,7 +1223,10 @@ export function drawMainMenu(ui: Ui, meta: MetaProgress, time: number, touchActi
   }
   by += 60;
 
-  by = drawBiomeSelect(ui, meta, bx, by, buttonW);
+  by = drawAscensionRow(ui, meta, bx, by, buttonW, () => (action = 'ascension'));
+  // A rung above zero is always the whole climb from the first biome (see
+  // `Game.beginRun`), so the start-biome choice only matters on rung 0.
+  if (meta.selectedAscension === 0) by = drawBiomeSelect(ui, meta, bx, by, buttonW);
 
   if (ui.button(rect(bx, by, buttonW, 42), t('menu.daily'), { accent: '#8fd6a8', size: 15, sub: dailySubtitle(meta) })) {
     action = 'daily';
@@ -1296,6 +1317,29 @@ function dailySubtitle(meta: MetaProgress): string {
   }
   if (today.victory) return t('daily.subVictory', { kills: today.bestKills });
   return t('daily.subPlayed', { rooms: today.bestRooms, kills: today.bestKills });
+}
+
+/**
+ * The ascension ladder's entry: one row naming the chosen rung, opening the
+ * ladder screen. Hidden until the first victory opens the ladder — before that
+ * it would be a door with nothing behind it.
+ */
+function drawAscensionRow(
+  ui: Ui,
+  meta: MetaProgress,
+  x: number,
+  y: number,
+  w: number,
+  onOpen: () => void,
+): number {
+  if (!meta.ascensionOpen) return y;
+  const level = meta.selectedAscension;
+  const label =
+    level === 0
+      ? t('ascension.menuRowNone', { available: meta.ascensionAvailable })
+      : t('ascension.menuRow', { level, name: ascensionRungName(level) });
+  if (ui.button(rect(x, y, w, 30), label, { accent: PALETTE.gold, size: 13 })) onOpen();
+  return y + 30 + 10;
 }
 
 /**
@@ -1585,6 +1629,7 @@ function drawChronicleTotals(ui: Ui, meta: MetaProgress, x: number, top: number,
     [t('lifetime.bestDps'), formatNumber(l.bestDps)],
     [t('resultStat.biggestHit'), formatNumber(l.largestHit)],
     [t('lifetime.mostSouls'), formatNumber(l.bestSoulsInRun)],
+    [t('lifetime.highestRung'), meta.ascensionCleared > 0 ? `${meta.ascensionCleared}` : '—'],
     [t('lifetime.soulsInvested'), formatNumber(meta.soulsInvested())],
   ];
   for (const [label, value] of records) {

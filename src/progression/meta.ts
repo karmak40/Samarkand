@@ -9,6 +9,7 @@ import {
   type HordeRunSnapshot,
   getAchievement,
 } from './achievements';
+import { ascensionEffects, clampAscension, MAX_ASCENSION } from './ascension';
 import { dailyKey } from './daily';
 import { type ContentGate, type UnlockCategory } from './gate';
 import { defaultSettings, sanitizeSettings, type Settings } from './settings';
@@ -203,6 +204,12 @@ export interface SaveData {
   hordeLevelUnlocked: number;
   /** Personal bests per Horde arena, keyed by level. */
   hordeRecords?: Record<number, HordeLevelRecord>;
+  /** Highest ascension rung won on; -1 before the first victory. Ratchets up only. */
+  ascensionCleared?: number;
+  /** Which rung the next campaign run is played on. */
+  selectedAscension?: number;
+  /** The rung the pending checkpoint belongs to. */
+  checkpointAscension?: number;
   /** Where the next run starts if the last one didn't end in victory. */
   checkpointBiome: number;
   checkpointDepth: number;
@@ -264,6 +271,19 @@ export class MetaProgress implements ContentGate {
 
   /** Personal bests per Horde arena, keyed by level. Absent until first attempted. */
   hordeRecords: Record<number, HordeLevelRecord> = {};
+
+  /**
+   * Highest ascension rung a campaign run has been won on, permanently; -1 until
+   * the first victory. The ladder opens with that victory, and each win on the
+   * top open rung opens the next.
+   */
+  ascensionCleared = -1;
+
+  /**
+   * The rung the next campaign run is played on — a standing preference like the
+   * body, always within what is open.
+   */
+  selectedAscension = 0;
 
   /** Trials earned. Their soul reward is paid on the frame they land, once. */
   readonly achievements = new Set<string>();
@@ -421,6 +441,39 @@ export class MetaProgress implements ContentGate {
     return best;
   }
 
+  // ---- ascension -------------------------------------------------------------
+
+  /** Whether the ladder is open at all — it opens with the first campaign victory. */
+  get ascensionOpen(): boolean {
+    return this.ascensionCleared >= 0;
+  }
+
+  /** The highest rung the player may pick. */
+  get ascensionAvailable(): number {
+    return this.ascensionCleared < 0 ? 0 : Math.min(this.ascensionCleared + 1, MAX_ASCENSION);
+  }
+
+  /** Pick the rung the next run plays on. Silently capped at what is open. */
+  chooseAscension(level: number): void {
+    const clamped = Math.min(clampAscension(level), this.ascensionAvailable);
+    if (clamped === this.selectedAscension) return;
+    this.selectedAscension = clamped;
+    this.save();
+  }
+
+  /**
+   * A campaign victory on `level`. Returns the rung it newly opened, or null —
+   * the results screen announces it.
+   */
+  recordAscensionVictory(level: number): number | null {
+    const before = this.ascensionAvailable;
+    if (level <= this.ascensionCleared) return null;
+    this.ascensionCleared = clampAscension(level);
+    this.save();
+    const after = this.ascensionAvailable;
+    return after > before ? after : null;
+  }
+
   // ---- checkpoint ------------------------------------------------------------
 
   /**
@@ -438,18 +491,35 @@ export class MetaProgress implements ContentGate {
   /** Depth within `checkpointBiome`, always a multiple of 3. Zero means none set. */
   checkpointDepth = 0;
   checkpointBuild: CheckpointBuild | null = null;
+  /** The ascension rung the checkpoint was taken on. */
+  checkpointAscension = 0;
 
   get hasCheckpoint(): boolean {
     return this.checkpointDepth > 0;
   }
 
+  /**
+   * Whether the next campaign run resumes from the checkpoint: it has to belong to
+   * the rung that run is played on, and that rung has to allow checkpoints at all.
+   * A climb on rung 3 is not a head start on rung 5.
+   */
+  get canResumeCheckpoint(): boolean {
+    return (
+      this.hasCheckpoint &&
+      this.checkpointAscension === this.selectedAscension &&
+      ascensionEffects(this.selectedAscension).checkpoints
+    );
+  }
+
   /** Called every third room cleared. Ignores anything that isn't further in. */
-  recordCheckpoint(biome: 1 | 2 | 3, depth: number, build: CheckpointBuild): void {
+  recordCheckpoint(biome: 1 | 2 | 3, depth: number, build: CheckpointBuild, ascension = 0): void {
+    if (!ascensionEffects(ascension).checkpoints) return;
     if (biome < this.checkpointBiome) return;
     if (biome === this.checkpointBiome && depth <= this.checkpointDepth) return;
     this.checkpointBiome = biome;
     this.checkpointDepth = depth;
     this.checkpointBuild = build;
+    this.checkpointAscension = ascension;
     this.save();
   }
 
@@ -459,6 +529,7 @@ export class MetaProgress implements ContentGate {
     this.checkpointBiome = 1;
     this.checkpointDepth = 0;
     this.checkpointBuild = null;
+    this.checkpointAscension = 0;
     this.save();
   }
 
@@ -639,6 +710,9 @@ export class MetaProgress implements ContentGate {
       selectedStartBiome: this.selectedStartBiome,
       hordeLevelUnlocked: this.hordeLevelUnlocked,
       hordeRecords: this.hordeRecords,
+      ascensionCleared: this.ascensionCleared,
+      selectedAscension: this.selectedAscension,
+      checkpointAscension: this.checkpointAscension,
       checkpointBiome: this.checkpointBiome,
       checkpointDepth: this.checkpointDepth,
       checkpointBuild: this.checkpointBuild,
@@ -718,6 +792,17 @@ export class MetaProgress implements ContentGate {
           ? Math.floor(data.checkpointDepth)
           : 0;
       this.checkpointBuild = sanitizeCheckpointBuild(data.checkpointBuild);
+      this.checkpointAscension = clampAscension(data.checkpointAscension ?? 0);
+
+      // Missing on any save older than the ladder: a profile that has already won
+      // gets the ladder open at rung 1, the same as if it had won just now.
+      this.ascensionCleared =
+        typeof data.ascensionCleared === 'number'
+          ? Math.max(-1, Math.min(Math.floor(data.ascensionCleared), MAX_ASCENSION))
+          : (data.lifetime?.victories ?? 0) > 0
+            ? 0
+            : -1;
+      this.selectedAscension = Math.min(clampAscension(data.selectedAscension ?? 0), this.ascensionAvailable);
 
       // Merge rather than replace, so a save written by an older build that lacks
       // newer counters still loads with sane defaults.
@@ -789,6 +874,9 @@ export class MetaProgress implements ContentGate {
     this.selectedStartBiome = 1;
     this.hordeLevelUnlocked = 1;
     this.hordeRecords = {};
+    this.ascensionCleared = -1;
+    this.selectedAscension = 0;
+    this.checkpointAscension = 0;
     this.checkpointBiome = 1;
     this.checkpointDepth = 0;
     this.checkpointBuild = null;

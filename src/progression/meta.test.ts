@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { HORDE_LEVELS } from '../balance';
 import { RunStats } from '../stats/tracker';
+import { ASCENSION_RUNGS } from '../balance';
+import { MAX_ASCENSION } from './ascension';
 import { MetaProgress } from './meta';
 import { DEFAULT_SPECIES_ID, SPECIES } from './species';
 import { UNLOCKS, unlockKey } from './unlocks';
@@ -354,6 +356,115 @@ describe('a horde run in the lifetime record', () => {
 
     expect(meta.hasAchievement('horde-halfway')).toBe(true);
     expect(meta.hasAchievement('horde-ladder')).toBe(false);
+  });
+});
+
+describe('ascension ladder', () => {
+  const build = { level: 4, xpIntoLevel: 0, souls: 10, skills: [], mutationIds: [], curseIds: [] };
+
+  it('stays shut until the first victory, which opens rung 1', () => {
+    const meta = new MetaProgress();
+    expect(meta.ascensionOpen).toBe(false);
+    expect(meta.ascensionAvailable).toBe(0);
+
+    expect(meta.recordAscensionVictory(0)).toBe(1);
+    expect(meta.ascensionOpen).toBe(true);
+    expect(meta.ascensionAvailable).toBe(1);
+  });
+
+  it('opens the next rung only on a win at the top open one', () => {
+    const meta = new MetaProgress();
+    meta.recordAscensionVictory(0);
+    meta.recordAscensionVictory(1);
+    expect(meta.ascensionAvailable).toBe(2);
+    // Winning lower again opens nothing.
+    expect(meta.recordAscensionVictory(1)).toBeNull();
+    expect(meta.ascensionAvailable).toBe(2);
+  });
+
+  it('stops at the top rung', () => {
+    const meta = new MetaProgress();
+    for (let level = 0; level < MAX_ASCENSION; level++) meta.recordAscensionVictory(level);
+    expect(meta.ascensionAvailable).toBe(MAX_ASCENSION);
+    expect(meta.recordAscensionVictory(MAX_ASCENSION)).toBeNull();
+    expect(meta.ascensionAvailable).toBe(MAX_ASCENSION);
+  });
+
+  it('only lets the player pick an open rung', () => {
+    const meta = new MetaProgress();
+    meta.chooseAscension(3);
+    expect(meta.selectedAscension).toBe(0);
+
+    meta.recordAscensionVictory(0);
+    meta.recordAscensionVictory(1);
+    meta.chooseAscension(9);
+    expect(meta.selectedAscension).toBe(2);
+  });
+
+  it('resumes a checkpoint only on the rung it was taken on', () => {
+    const meta = new MetaProgress();
+    meta.recordAscensionVictory(0);
+    meta.recordAscensionVictory(1);
+    meta.chooseAscension(1);
+    meta.recordCheckpoint(1, 3, build, 1);
+    expect(meta.canResumeCheckpoint).toBe(true);
+
+    meta.chooseAscension(2);
+    expect(meta.hasCheckpoint).toBe(true);
+    expect(meta.canResumeCheckpoint).toBe(false);
+  });
+
+  it('takes no checkpoints on a rung that forbids them', () => {
+    const noMercy = ASCENSION_RUNGS.find((r) => r.rule.checkpoints === false)!.level;
+    const meta = new MetaProgress();
+    meta.recordCheckpoint(1, 3, build, noMercy);
+    expect(meta.hasCheckpoint).toBe(false);
+  });
+
+  it('round-trips through localStorage', () => {
+    const first = new MetaProgress();
+    first.recordAscensionVictory(0);
+    first.recordAscensionVictory(1);
+    first.chooseAscension(2);
+    first.recordCheckpoint(1, 3, build, 2);
+
+    const second = new MetaProgress();
+    expect(second.ascensionCleared).toBe(1);
+    expect(second.selectedAscension).toBe(2);
+    expect(second.checkpointAscension).toBe(2);
+    expect(second.canResumeCheckpoint).toBe(true);
+  });
+
+  it('opens rung 1 for a pre-ladder save that has already won', () => {
+    writeSave({ version: 6, souls: 0, unlocked: [], lifetime: { victories: 2 } });
+    expect(new MetaProgress().ascensionAvailable).toBe(1);
+
+    writeSave({ version: 6, souls: 0, unlocked: [], lifetime: { victories: 0 } });
+    expect(new MetaProgress().ascensionOpen).toBe(false);
+  });
+
+  it('refuses a hand-edited save that picks a rung it never opened', () => {
+    writeSave({ version: 6, souls: 0, unlocked: [], lifetime: {}, ascensionCleared: 1, selectedAscension: 8 });
+    expect(new MetaProgress().selectedAscension).toBe(2);
+  });
+
+  it('is wiped along with the rest of the profile', () => {
+    const meta = new MetaProgress();
+    meta.recordAscensionVictory(0);
+    meta.chooseAscension(1);
+    meta.reset();
+    expect(meta.ascensionOpen).toBe(false);
+    expect(meta.selectedAscension).toBe(0);
+  });
+
+  it('pays the ladder trials on a victory high enough', () => {
+    const meta = new MetaProgress();
+    const earned = (ascension: number): string[] =>
+      meta.recordRun(finishedRun('victory', { ascension }), 0).map((a) => a.id);
+
+    expect(earned(0)).not.toContain('ascent-first');
+    expect(earned(5)).toEqual(expect.arrayContaining(['ascent-first', 'ascent-half']));
+    expect(earned(MAX_ASCENSION)).toContain('ascent-summit');
   });
 });
 

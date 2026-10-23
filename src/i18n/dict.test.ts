@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ASCENSION_RUNGS } from '../balance';
 import { BOONS } from '../progression/boons';
 import { CURSES } from '../progression/curses';
 import { ACHIEVEMENTS } from '../progression/achievements';
@@ -69,6 +70,7 @@ describe('every content table is fully translated', () => {
       SPECIES.flatMap((s) => [`species.${s.id}.name`, `species.${s.id}.tag`, `species.${s.id}.desc`]),
     ],
     ['stats', Object.keys(BASE_STATS).map((key) => `stat.${key}`)],
+    ['ascension', ASCENSION_RUNGS.flatMap((r) => [`ascension.${r.level}.name`, `ascension.${r.level}.desc`])],
   ];
 
   for (const [label, keys] of cases) {

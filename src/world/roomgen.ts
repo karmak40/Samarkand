@@ -126,15 +126,32 @@ type KindConfig = RoomKindConfig;
  * war-camp run started directly from the menu counts from 0 like any fresh run.
  * `biome` alone decides which content (roster, terrain, boss) shows up.
  */
+/**
+ * Extra pressure on a room beyond its depth — the ascension ladder's dials. The run
+ * map comes from its own fork of the seed, so a seed still draws the same map; only
+ * who stands in each room changes.
+ */
+export interface RoomPressure {
+  /** Multiplies the room's enemy budget, reinforcements included. */
+  enemyBudget?: number;
+  /** Replaces `REINFORCEMENT_WAVE.chance`. */
+  reinforcementChance?: number;
+}
+
 export function generateRoom(
   index: number,
   rng: RNG,
   request: ArenaRequest = 'battle',
   biome: 1 | 2 | 3 = 1,
+  pressure: RoomPressure = {},
 ): RoomPlan {
   const kind: RoomKind =
     request === 'boss' ? 'boss' : request === 'elite' ? 'elite' : roomKindForDepth(index, rng);
-  const config = KIND_CONFIG[kind];
+  const baseConfig = KIND_CONFIG[kind];
+  const config =
+    pressure.enemyBudget !== undefined
+      ? { ...baseConfig, enemyBudgetScale: baseConfig.enemyBudgetScale * pressure.enemyBudget }
+      : baseConfig;
   // The war-camp fields a stronghold or two wherever it would otherwise field a
   // watchtower — the building `planSpawns` pairs a siege engine with, the same way
   // a watchtower is paired with a ballista.
@@ -275,7 +292,9 @@ export function generateRoom(
   // over the same buildings, so a still-standing tower picks up a new defender the
   // same way the room's own layout already reads.
   const reinforcements: PlannedSpawn[] =
-    kind !== 'boss' && index >= REINFORCEMENT_WAVE.minRoomIndex && rng.bool(REINFORCEMENT_WAVE.chance)
+    kind !== 'boss' &&
+    index >= REINFORCEMENT_WAVE.minRoomIndex &&
+    rng.bool(pressure.reinforcementChance ?? REINFORCEMENT_WAVE.chance)
       ? planSpawns(
           index,
           kind,

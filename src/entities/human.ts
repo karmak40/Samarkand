@@ -218,10 +218,24 @@ export class Human extends Combatant {
     this.alertDelay = 0.1 + Math.random() * 0.5;
   }
 
+  /** Extra damage on top of depth — the ascension ladder's, 1 otherwise. */
+  private damageMultiplier = 1;
+
+  /**
+   * Toughen a freshly built human beyond its depth: health and damage multiplied.
+   * Called once, before it takes any damage — `hp` is refilled to the new max.
+   */
+  strengthen(hpMultiplier: number, damageMultiplier: number): void {
+    this.maxHp *= hpMultiplier;
+    this.hp = this.maxHp;
+    this.damageMultiplier *= damageMultiplier;
+  }
+
   get damageScale(): number {
     return (
       Math.pow(ENEMY_TIER_SCALING.damagePerTier, this.tier) *
-      (1 + EARLY_ROOM_DIFFICULTY.damageBonus * earlyRoomDifficultyFraction(this.tier))
+      (1 + EARLY_ROOM_DIFFICULTY.damageBonus * earlyRoomDifficultyFraction(this.tier)) *
+      this.damageMultiplier
     );
   }
 

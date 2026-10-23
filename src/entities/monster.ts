@@ -95,6 +95,8 @@ export class Monster extends Combatant {
   souls = 0;
   /** Souls banked this run, before the meta screen converts them. */
   soulsThisRun = 0;
+  /** Scales every soul picked up — below 1 on the ascension ladder's leaner rungs. */
+  soulGainMultiplier = 1;
 
   // --- experience -----------------------------------------------------------
   /** Every soul absorbed is also experience; the two are tracked separately so
@@ -384,7 +386,8 @@ export class Monster extends Combatant {
     return need > 0 ? clamp(this.xpIntoLevel / need, 0, 1) : 0;
   }
 
-  gainSouls(amount: number, world: World): void {
+  gainSouls(raw: number, world: World): void {
+    const amount = raw * this.soulGainMultiplier;
     this.souls += amount;
     this.soulsThisRun += amount;
     world.tracker.recordSouls(amount);

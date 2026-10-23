@@ -56,6 +56,9 @@ export class RunStats {
   /** Seconds of active gameplay, excluding pauses and card screens. */
   elapsed = 0;
 
+  /** The ascension rung the run was played on; 0 for the plain campaign. */
+  ascension = 0;
+
   roomsCleared = 0;
   currentRoomIndex = 0;
   private currentRoomName = '';

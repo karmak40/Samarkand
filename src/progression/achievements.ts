@@ -3,6 +3,7 @@ import type { DamageType } from '../combat/damage';
 import { BOSS_IDS } from '../entities/human';
 import { t } from '../i18n';
 import type { RunStats } from '../stats/tracker';
+import { MAX_ASCENSION } from './ascension';
 
 /**
  * Trials — long-term goals read straight off the tracker.
@@ -183,6 +184,13 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     250,
     (run) => run.outcome === 'victory' && run.totalDamageTaken <= 0,
   ),
+
+  // The ladder: a victory on a rung, or any rung above it.
+  runTrial('ascent-first', 60, (run) => run.outcome === 'victory' && run.ascension >= 1),
+  runTrial('ascent-half', 150, (run) => run.outcome === 'victory' && run.ascension >= 5, { n: 5 }),
+  runTrial('ascent-summit', 300, (run) => run.outcome === 'victory' && run.ascension >= MAX_ASCENSION, {
+    n: MAX_ASCENSION,
+  }),
 
   purityTrial('pyre-only', 'fire'),
   purityTrial('venom-only', 'poison'),

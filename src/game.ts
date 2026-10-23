@@ -9,13 +9,14 @@ import { Input } from './core/input';
 import { clamp, TAU, type Vec2 } from './core/math';
 import { RNG } from './core/rng';
 import { Building } from './entities/building';
-import { Human } from './entities/human';
+import { Human, type HumanId } from './entities/human';
 import { Monster } from './entities/monster';
 import { t } from './i18n';
 import { type AchievementDef } from './progression/achievements';
 import { getBoon } from './progression/boons';
 import { dailySeed } from './progression/daily';
- import { applyCurse, curseName, getCurse, rollCurses } from './progression/curses';
+ import { ascensionEffects, type AscensionEffects } from './progression/ascension';
+import { applyCurse, curseName, getCurse, rollCurses } from './progression/curses';
 import { drawMutations, getMutation, isEvolutionRoom, type Mutation } from './progression/evolution';
 import { type CheckpointBuild, MetaProgress } from './progression/meta';
 import { EFFECTS_SCALE, SHAKE_SCALE } from './progression/settings';
@@ -49,6 +50,7 @@ import {
 } from './ui/run-screens';
 import { drawAchievements } from './ui/achievements';
 import { drawConsent } from './ui/consent';
+import { drawAscensionMenu } from './ui/ascension';
 import { drawHordeMenu } from './ui/horde';
 import { drawLair } from './ui/lair';
 import { drawReviveOffer, newReviveView, type ReviveView } from './ui/revive';
@@ -138,6 +140,7 @@ type GameState =
   | 'revive'
   | 'results'
   | 'hordeMenu'
+  | 'ascension'
   | 'hordePlaying';
 
 /**
@@ -253,6 +256,13 @@ export class Game {
   private readonly hordeMenuView = { scroll: 0 };
   /** Whether the Horde run just scored beat an earlier attempt on its arena. */
   private hordeNewRecord = false;
+
+  /** The ascension rung this run is played on, folded into its effects. */
+  private ascension: AscensionEffects = ascensionEffects(0);
+  /** The rung the run just scored opened, for the results screen; null if none. */
+  private ascensionOpened: number | null = null;
+  /** Scroll offset of the ascension ladder screen. */
+  private readonly ascensionView = { scroll: 0 };
   /** Scroll offset of the chronicle when it stacks into one column. */
   private readonly lifetimeView = { scroll: 0 };
 
@@ -477,6 +487,9 @@ export class Game {
     this.reviveView.phase = 'offer';
     this.roomProgress = null;
     this.quitting = false;
+    // Every mode starts on the plain rung; only `beginRun` climbs the ladder.
+    this.ascension = ascensionEffects(0);
+    this.ascensionOpened = null;
   }
 
   /** The top level of every progression path: which mode this run is. */
@@ -493,6 +506,7 @@ export class Game {
     this.analytics.progression('start', this.runProgress);
     const where = this.hordeLevel !== null ? 'arena' : biomeTag(this.biome);
     this.analytics.design(['run', 'start', this.runMode, this.meta.speciesId, where]);
+    if (this.ascension.level > 0) this.analytics.design(['run', 'ascension', `rung${this.ascension.level}`]);
   }
 
   /**
@@ -505,14 +519,21 @@ export class Game {
   private beginRun(seed = (Math.random() * 0xffffffff) >>> 0, daily = false): void {
     this.resetRunState(seed, daily);
     this.hordeLevel = null;
+    // A daily is compared against every other player on the same seed, so it is
+    // always played on the plain rung, whatever the ladder is set to.
+    if (!daily) this.applyAscension(this.meta.selectedAscension);
 
-    // A daily is compared against every other player on the same seed, so it
-    // always starts at the true beginning regardless of a pending checkpoint.
-    // Everything else resumes from wherever the last non-victorious run's third
-    // room landed, same reasoning as the biome preference below: asking the
-    // player to re-clear ground they already paid for in blood would be
-    // friction, not a decision.
-    if (!daily && this.meta.checkpointDepth > 0) {
+    // A checkpoint taken on another rung, or kept while the rung forbids them,
+    // is not a head start this run may take — and left in place it would block
+    // this run's own checkpoints, which only ever move forward.
+    if (!daily && this.meta.hasCheckpoint && !this.meta.canResumeCheckpoint) this.meta.clearCheckpoint();
+
+    // A daily always starts at the true beginning regardless of a pending
+    // checkpoint. Everything else resumes from wherever the last non-victorious
+    // run's third room landed, same reasoning as the biome preference below:
+    // asking the player to re-clear ground they already paid for in blood would
+    // be friction, not a decision.
+    if (!daily && this.meta.canResumeCheckpoint) {
       const startDepth = Math.min(this.meta.checkpointDepth, BIOME_ROOMS - 2);
       const base = (this.meta.checkpointBiome - 1) * BIOME_ROOMS + startDepth;
       this.generateBiome(this.meta.checkpointBiome, base, TOTAL_DEPTHS, startDepth);
@@ -520,7 +541,9 @@ export class Game {
       // roster tuned for whatever the run had already grown into — replay the
       // build the checkpoint was taken with rather than just its depth.
       if (this.meta.checkpointBuild) this.applyCheckpointBuild(this.meta.checkpointBuild);
-    } else if (this.meta.selectedStartBiome >= 2) {
+    } else if (this.meta.selectedStartBiome >= 2 && this.ascension.level === 0) {
+      // (A rung above zero is always the whole climb from the first biome: the
+      // ladder measures a full campaign, not its last act.)
       // Biomes reached in a past run are a standing preference, same as the
       // starting body — asking again before every hunt would be friction, not a
       // decision. Chosen directly rather than continued into, a later biome is
@@ -533,6 +556,33 @@ export class Game {
       this.generateBiome(1, 0, TOTAL_DEPTHS);
     }
     this.reportRunStart();
+  }
+
+  /**
+   * Put the run on an ascension rung: the tracker remembers it, the monster takes
+   * its leaner harvest and frailer body. The rest — tougher humans, fuller rooms,
+   * dearer markets — reads `this.ascension` where those are built.
+   */
+  private applyAscension(level: number): void {
+    const effects = ascensionEffects(level);
+    this.ascension = effects;
+    this.tracker.ascension = effects.level;
+    this.monster.soulGainMultiplier = effects.soulGain;
+    if (effects.monsterMaxHp !== 0) {
+      this.monster.stats.addModifier({ key: 'maxHp', mult: effects.monsterMaxHp, source: t('ascension.source', { n: effects.level }) });
+      this.monster.syncMaxHp(true);
+      this.monster.hp = this.monster.maxHp;
+    }
+  }
+
+  /** A human built for this run: its depth's strength, plus the rung's. */
+  private makeHuman(id: HumanId, x: number, y: number, tier: number): Human {
+    const human = new Human(id, x, y, tier);
+    const a = this.ascension;
+    if (a.level > 0) {
+      human.strengthen(a.enemyHp * (human.archetype.role === 'boss' ? a.bossHp : 1), a.enemyDamage);
+    }
+    return human;
   }
 
   /**
@@ -569,7 +619,10 @@ export class Game {
       const request = node.kind === 'boss' ? 'boss' : node.kind === 'elite' ? 'elite' : 'battle';
       this.plansByNode.set(
         node.id,
-        generateRoom(difficultyBase + node.depth, planRng, request, biome),
+        generateRoom(difficultyBase + node.depth, planRng, request, biome, {
+          enemyBudget: this.ascension.enemyBudget !== 1 ? this.ascension.enemyBudget : undefined,
+          reinforcementChance: this.ascension.reinforcementChance ?? undefined,
+        }),
       );
     }
 
@@ -661,7 +714,12 @@ export class Game {
     // move `roomsCleared`, so passing through one between fights can't
     // re-trigger this on a room already checkpointed.
     if (node && this.tracker.roomsCleared > 0 && this.tracker.roomsCleared % 3 === 0) {
-      this.meta.recordCheckpoint(this.biome, node.depth + this.biomeStartDepth, this.snapshotBuild());
+      this.meta.recordCheckpoint(
+        this.biome,
+        node.depth + this.biomeStartDepth,
+        this.snapshotBuild(),
+        this.ascension.level,
+      );
     }
 
     if (node && node.kind === 'boss') {
@@ -743,7 +801,7 @@ export class Game {
     const world = this.world;
 
     world.spawnHuman = (id, x, y, tier) => {
-      const human = new Human(id, x, y, tier);
+      const human = this.makeHuman(id, x, y, tier);
       human.alert();
       world.humans.push(human);
     };
@@ -755,7 +813,7 @@ export class Game {
       for (let i = 0; i < occupants; i++) {
         const angle = world.rng.next() * TAU;
         const radius = Math.max(building.rect.w, building.rect.h) * 0.55;
-        const human = new Human(
+        const human = this.makeHuman(
           'peasant',
           building.x + Math.cos(angle) * radius,
           building.y + Math.sin(angle) * radius,
@@ -992,7 +1050,7 @@ export class Game {
    */
   private spawnHumans(spawns: readonly PlannedSpawn[], tier: number, alertNow: boolean): void {
     for (const spawn of spawns) {
-      const human = new Human(spawn.id, spawn.x, spawn.y, tier);
+      const human = this.makeHuman(spawn.id, spawn.x, spawn.y, tier);
       // Turrets built with `mountedBuildingIndex` (roomgen.ts) are shielded by that
       // tower until it falls — `world.buildings` is filled in the same order as
       // `plan.buildings`, so the index still lines up here.
@@ -1043,14 +1101,15 @@ export class Game {
    */
   private openMarket(): void {
     const depth = this.roomIndex;
+    const price = (base: number): number => Math.round(base * this.ascension.marketPrice);
     const offers: MarketOffer[] = [
-      { kind: 'card', price: Math.round(28 + depth * 7), amount: 0, sold: false },
-      { kind: 'heal', price: Math.round(18 + depth * 5), amount: 40, sold: false },
-      { kind: 'maxHp', price: Math.round(24 + depth * 6), amount: 25, sold: false },
+      { kind: 'card', price: price(28 + depth * 7), amount: 0, sold: false },
+      { kind: 'heal', price: price(18 + depth * 5), amount: 40, sold: false },
+      { kind: 'maxHp', price: price(24 + depth * 6), amount: 25, sold: false },
     ];
 
     if (this.monster.curses.size > 0) {
-      offers.push({ kind: 'cure', price: Math.round(40 + depth * 9), amount: 0, sold: false });
+      offers.push({ kind: 'cure', price: price(40 + depth * 9), amount: 0, sold: false });
     }
 
     this.marketOffers = offers;
@@ -1181,7 +1240,9 @@ export class Game {
 
   private finishRun(): void {
     this.ads.notifyGameplayStop();
-    const earned = Math.floor(this.monster.soulsThisRun);
+    // The ladder's reward is paid on what the run banks, so a rung's leaner
+    // harvest still bites inside the run, where souls are also experience.
+    const earned = Math.floor(this.monster.soulsThisRun * this.ascension.soulReward);
     this.soulsAtRunStart = earned;
     // Permanent the instant the run is scored, regardless of which of the several
     // places a Horde run can end landed it here — death, a declined revive, or
@@ -1196,6 +1257,10 @@ export class Game {
           kills: this.tracker.totalKills,
         })
       : false;
+    // Any campaign victory climbs the ladder, a daily's included — the first one
+    // is what opens it.
+    this.ascensionOpened =
+      !horde && this.tracker.outcome === 'victory' ? this.meta.recordAscensionVictory(this.ascension.level) : null;
     this.earnedTrials = this.meta.recordRun(this.tracker, earned, { daily: this.isDailyRun, horde });
     this.reportRunEnd(earned);
     this.resultsView.scroll = 0;
@@ -1355,6 +1420,7 @@ export class Game {
       case 'trials':
       case 'settings':
       case 'hordeMenu':
+      case 'ascension':
         this.menuTime += delta;
         return;
 
@@ -1794,6 +1860,10 @@ export class Game {
       if (action === 'start') this.beginRun();
       if (action === 'daily') this.beginRun(dailySeed(), true);
       if (action === 'horde') this.state = 'hordeMenu';
+      if (action === 'ascension') {
+        this.ascensionView.scroll = 0;
+        this.state = 'ascension';
+      }
       if (action === 'stats') {
         this.lifetimeView.scroll = 0;
         this.state = 'lifetime';
@@ -1811,6 +1881,13 @@ export class Game {
     if (this.state === 'lair') {
       drawMenuBackdrop(this.ui, this.menuTime);
       if (drawLair(this.ui, this.input, this.meta, this.lairView, this.menuTime) === 'back') this.state = 'menu';
+      this.applyCursor();
+      return;
+    }
+
+    if (this.state === 'ascension') {
+      drawMenuBackdrop(this.ui, this.menuTime);
+      if (drawAscensionMenu(this.ui, this.input, this.meta, this.ascensionView)) this.state = 'menu';
       this.applyCursor();
       return;
     }
@@ -1980,6 +2057,7 @@ export class Game {
             this.hordeLevel !== null
               ? { level: this.hordeLevel, wave: this.hordeWaveNumber, newRecord: this.hordeNewRecord }
               : undefined,
+          ascension: { level: this.ascension.level, opened: this.ascensionOpened },
         }, this.resultsView);
         // "Again" after a daily replays the same day's seed — that is the whole
         // point of a daily: the run stays fixed, only you change. "Again" after a
@@ -2446,8 +2524,19 @@ export class Game {
     this.hordeElapsed = Math.max(this.hordeElapsed, this.hordeTargetSeconds - secondsLeft);
   }
 
+  /**
+   * Dev: open the ladder up to `cleared` (-1 closes it) and pick `selected`, so a
+   * test can play a high rung without winning its way up first.
+   */
+  debugSetAscension(cleared: number, selected = 0): { available: number; selected: number } {
+    this.meta.ascensionCleared = Math.max(-1, Math.floor(cleared));
+    this.meta.chooseAscension(selected);
+    this.meta.save();
+    return { available: this.meta.ascensionAvailable, selected: this.meta.selectedAscension };
+  }
+
   /** Dev: open one of the menu screens that has no run behind it. */
-  debugOpenScreen(screen: 'lifetime' | 'hordeMenu' | 'trials' | 'menu'): void {
+  debugOpenScreen(screen: 'lifetime' | 'hordeMenu' | 'trials' | 'menu' | 'ascension'): void {
     this.lifetimeView.scroll = 0;
     this.state = screen;
   }
@@ -2549,6 +2638,7 @@ export class Game {
       seed: this.tracker ? this.tracker.seed : 0,
       daily: this.isDailyRun,
       room: this.roomIndex,
+      ascension: this.ascension.level,
       hordeLevel: this.hordeLevel,
       hordeElapsed: Number(this.hordeElapsed.toFixed(1)),
       hordeTargetSeconds: this.hordeTargetSeconds,
