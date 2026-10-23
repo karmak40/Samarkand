@@ -59,6 +59,7 @@ import {
 import { drawAchievements } from './ui/achievements';
 import { drawConsent } from './ui/consent';
 import { drawAscensionMenu } from './ui/ascension';
+import { type BestiaryView, drawBestiary, newBestiaryView } from './ui/bestiary';
 import { drawHordeMenu } from './ui/horde';
 import { drawLair } from './ui/lair';
 import { drawReviveOffer, newReviveView, type ReviveView } from './ui/revive';
@@ -149,6 +150,7 @@ type GameState =
   | 'results'
   | 'hordeMenu'
   | 'ascension'
+  | 'bestiary'
   | 'hordePlaying';
 
 /**
@@ -271,6 +273,8 @@ export class Game {
   private ascensionOpened: number | null = null;
   /** Scroll offset of the ascension ladder screen. */
   private readonly ascensionView = { scroll: 0 };
+  /** Scroll and open page of the bestiary. */
+  private readonly bestiaryView: BestiaryView = newBestiaryView();
   /** Scroll offset of the chronicle when it stacks into one column. */
   private readonly lifetimeView = { scroll: 0 };
 
@@ -586,6 +590,7 @@ export class Game {
   /** A human built for this run: its depth's strength, plus the rung's. */
   private makeHuman(id: HumanId, x: number, y: number, tier: number): Human {
     const human = new Human(id, x, y, tier);
+    this.tracker.recordEncounter(id);
     const a = this.ascension;
     if (a.level > 0) {
       human.strengthen(a.enemyHp * (human.archetype.role === 'boss' ? a.bossHp : 1), a.enemyDamage);
@@ -1472,6 +1477,7 @@ export class Game {
       case 'settings':
       case 'hordeMenu':
       case 'ascension':
+      case 'bestiary':
         this.menuTime += delta;
         return;
 
@@ -1915,6 +1921,10 @@ export class Game {
         this.ascensionView.scroll = 0;
         this.state = 'ascension';
       }
+      if (action === 'bestiary') {
+        Object.assign(this.bestiaryView, newBestiaryView());
+        this.state = 'bestiary';
+      }
       if (action === 'stats') {
         this.lifetimeView.scroll = 0;
         this.state = 'lifetime';
@@ -1932,6 +1942,13 @@ export class Game {
     if (this.state === 'lair') {
       drawMenuBackdrop(this.ui, this.menuTime);
       if (drawLair(this.ui, this.input, this.meta, this.lairView, this.menuTime) === 'back') this.state = 'menu';
+      this.applyCursor();
+      return;
+    }
+
+    if (this.state === 'bestiary') {
+      drawMenuBackdrop(this.ui, this.menuTime);
+      if (drawBestiary(this.ui, this.input, this.meta, this.bestiaryView, this.menuTime)) this.state = 'menu';
       this.applyCursor();
       return;
     }
@@ -2587,8 +2604,9 @@ export class Game {
   }
 
   /** Dev: open one of the menu screens that has no run behind it. */
-  debugOpenScreen(screen: 'lifetime' | 'hordeMenu' | 'trials' | 'menu' | 'ascension'): void {
+  debugOpenScreen(screen: 'lifetime' | 'hordeMenu' | 'trials' | 'menu' | 'ascension' | 'bestiary'): void {
     this.lifetimeView.scroll = 0;
+    Object.assign(this.bestiaryView, newBestiaryView());
     this.state = screen;
   }
 
@@ -2701,6 +2719,7 @@ export class Game {
       ascension: this.ascension.level,
       synergies: this.monster ? this.monster.synergies.list.map((s) => s.id) : [],
       synergiesFormed: this.tracker ? [...this.tracker.synergiesFormed] : [],
+      enemiesMet: this.tracker ? [...this.tracker.enemiesMet] : [],
       hordeLevel: this.hordeLevel,
       hordeElapsed: Number(this.hordeElapsed.toFixed(1)),
       hordeTargetSeconds: this.hordeTargetSeconds,

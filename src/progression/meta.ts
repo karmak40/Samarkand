@@ -57,6 +57,10 @@ export interface LifetimeStats {
   hordeVictories: number;
   /** Runs each synergy has formed in, by synergy id. */
   synergiesFound: Record<string, number>;
+  /** Runs each defender took the field in, by archetype id — the bestiary's "met". */
+  enemiesMet: Record<string, number>;
+  /** Deaths by archetype id. `deathsBySource` keys by a localised label instead. */
+  deathsByEnemy: Record<string, number>;
 }
 
 /** Personal bests on one Horde arena. */
@@ -183,6 +187,8 @@ function emptyLifetime(): LifetimeStats {
     hordeRuns: 0,
     hordeVictories: 0,
     synergiesFound: {},
+    enemiesMet: {},
+    deathsByEnemy: {},
   };
 }
 
@@ -669,6 +675,12 @@ export class MetaProgress implements ContentGate {
     }
     for (const id of run.synergiesFormed) {
       l.synergiesFound[id] = (l.synergiesFound[id] ?? 0) + 1;
+    }
+    for (const id of run.enemiesMet) {
+      l.enemiesMet[id] = (l.enemiesMet[id] ?? 0) + 1;
+    }
+    if (run.outcome === 'death' && run.killerId && run.killerId !== 'unknown') {
+      l.deathsByEnemy[run.killerId] = (l.deathsByEnemy[run.killerId] ?? 0) + 1;
     }
     if (run.outcome === 'death' && run.killedBy) {
       l.deathsBySource[run.killedBy] = (l.deathsBySource[run.killedBy] ?? 0) + 1;

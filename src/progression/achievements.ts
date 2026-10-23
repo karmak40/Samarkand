@@ -4,6 +4,7 @@ import { BOSS_IDS } from '../entities/human';
 import { t } from '../i18n';
 import type { RunStats } from '../stats/tracker';
 import { MAX_ASCENSION } from './ascension';
+import { BESTIARY_IDS, isEnemyKnown } from './bestiary';
 import { SYNERGIES } from './synergy';
 
 /**
@@ -37,6 +38,8 @@ export interface LifetimeSnapshot {
   hordeRuns: number;
   /** Runs each synergy has formed in, by synergy id. */
   synergiesFound: Record<string, number>;
+  /** Runs each defender took the field in, by archetype id. */
+  enemiesMet: Record<string, number>;
   killsByEnemy: Record<string, number>;
 }
 
@@ -239,6 +242,15 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     target: SYNERGIES.length,
     measure: (ctx) => SYNERGIES.filter((s) => (ctx.lifetime.synergiesFound[s.id] ?? 0) > 0).length,
     vars: { n: SYNERGIES.length },
+  },
+  // Met, not killed: a boss you only ever died to still counts as seen.
+  {
+    id: 'bestiary-full',
+    scope: 'life',
+    reward: 120,
+    target: BESTIARY_IDS.length,
+    measure: (ctx) => BESTIARY_IDS.filter((id) => isEnemyKnown(ctx.lifetime, id)).length,
+    vars: { n: BESTIARY_IDS.length },
   },
   lifeTrial('ruin', 60, 1000, (l) => l.totalBuildings),
   lifeTrial('veteran', 60, 25, (l) => l.runs),

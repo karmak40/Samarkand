@@ -1501,12 +1501,6 @@ export class Human extends Combatant {
   }
 
   override draw(ctx: CanvasRenderingContext2D, world: World): void {
-    const a = this.archetype;
-    const bob = Math.sin(this.stride) * 2;
-    const lean = Math.cos(this.stride) * 0.08;
-    const isBoss = a.role === 'boss';
-    const scale = isBoss ? 1.9 : 1;
-
     ctx.save();
     ctx.translate(this.x, this.y);
 
@@ -1520,6 +1514,33 @@ export class Human extends Combatant {
       const towerCx = this.mountedOn.rect.x + this.mountedOn.rect.w / 2;
       ctx.translate(towerCx - this.x, 0);
     }
+
+    this.drawBody(ctx, this.mountedOn?.alive ? this.wallStandHeight() : 0);
+    ctx.restore();
+
+    this.drawOverlays(ctx, world);
+  }
+
+  /**
+   * A still, slowly-breathing figure at the current origin, for the bestiary: the
+   * same procedural body the arena draws, so a portrait can never drift from what
+   * the player actually fights.
+   */
+  drawPortrait(ctx: CanvasRenderingContext2D, time: number): void {
+    this.stride = time * 1.6;
+    this.facing = 0;
+    ctx.save();
+    this.drawBody(ctx, 0);
+    ctx.restore();
+  }
+
+  /** Shadow, halo and figure at the current origin, the figure lifted by `lift`. */
+  private drawBody(ctx: CanvasRenderingContext2D, lift: number): void {
+    const a = this.archetype;
+    const bob = Math.sin(this.stride) * 2;
+    const lean = Math.cos(this.stride) * 0.08;
+    const isBoss = a.role === 'boss';
+    const scale = isBoss ? 1.9 : 1;
 
     // Shadow.
     drawGroundShadow(ctx, 0, this.radius * 0.6, this.radius * 0.95, this.radius * 0.36);
@@ -1541,7 +1562,7 @@ export class Human extends Combatant {
 
     // Then lift the figure itself up to parapet height, same as before — the shadow
     // stays behind at platform level so the height still reads.
-    if (this.mountedOn?.alive) ctx.translate(0, -this.wallStandHeight());
+    if (lift > 0) ctx.translate(0, -lift);
 
     ctx.translate(0, bob - this.radius * 0.4);
     ctx.rotate(lean);
@@ -1645,10 +1666,6 @@ export class Human extends Combatant {
       ctx.fill();
       ctx.globalAlpha = 1;
     }
-
-    ctx.restore();
-
-    this.drawOverlays(ctx, world);
   }
 
   /** A horse under a Rider or the Khagan, drawn in place of walking legs. */

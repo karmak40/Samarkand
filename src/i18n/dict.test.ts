@@ -70,6 +70,13 @@ describe('every content table is fully translated', () => {
       SPECIES.flatMap((s) => [`species.${s.id}.name`, `species.${s.id}.tag`, `species.${s.id}.desc`]),
     ],
     ['stats', Object.keys(BASE_STATS).map((key) => `stat.${key}`)],
+    [
+      'bestiary',
+      Object.values(HUMAN_ARCHETYPES).flatMap((a) => [
+        `bestiary.roleName.${a.role}`,
+        a.role === 'boss' ? `bestiary.tip.${a.id}` : `bestiary.role.${a.role}`,
+      ]),
+    ],
     ['synergies', SYNERGIES.flatMap((d) => [`synergy.${d.id}.name`, `synergy.${d.id}.desc`])],
     ['ascension', ASCENSION_RUNGS.flatMap((r) => [`ascension.${r.level}.name`, `ascension.${r.level}.desc`])],
   ];

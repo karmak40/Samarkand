@@ -119,6 +119,8 @@ export class RunStats {
   readonly cursesTaken: Array<{ id: string; name: string; room: number }> = [];
   /** Synergy ids in the order they formed; each at most once per run. */
   readonly synergiesFormed: string[] = [];
+  /** Archetype ids of every defender that took the field this run, for the bestiary. */
+  readonly enemiesMet = new Set<string>();
 
   // --- graph ----------------------------------------------------------------
   readonly dpsSeries: DpsSample[] = [];
@@ -277,6 +279,10 @@ export class RunStats {
       this.lowestHealthFraction = fraction;
       if (fraction > 0 && fraction < 0.15) this.closeCalls++;
     }
+  }
+
+  recordEncounter(id: string): void {
+    this.enemiesMet.add(id);
   }
 
   recordSynergy(id: string): void {

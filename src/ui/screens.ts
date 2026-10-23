@@ -10,6 +10,7 @@ import {
   type AchievementDef,
 } from '../progression/achievements';
 import { ascensionRungName } from '../progression/ascension';
+import { BESTIARY_IDS, isEnemyKnown } from '../progression/bestiary';
 import { type Curse, getCurse } from '../progression/curses';
 import { dailySeed, formatCountdown, secondsUntilNextDaily, seedLabel } from '../progression/daily';
 import { type Mutation } from '../progression/evolution';
@@ -1214,6 +1215,7 @@ export type MenuAction =
   | 'daily'
   | 'horde'
   | 'ascension'
+  | 'bestiary'
   | 'stats'
   | 'lair'
   | 'trials'
@@ -1311,20 +1313,29 @@ export function drawMainMenu(ui: Ui, meta: MetaProgress, time: number, touchActi
   }
   by += 52;
 
-  // The last two are side by side: they are places to look at what you have done,
+  // The last three share a row: they are places to look at what you have done,
   // not things to do, and giving each a full-width slot would bury the hunt button.
-  const halfW = (buttonW - 10) / 2;
-  if (ui.button(rect(bx, by, halfW, 40), t('menu.chronicle'), { accent: '#9fd7ff', size: 13 })) {
+  const thirdW = (buttonW - 12) / 3;
+  if (ui.button(rect(bx, by, thirdW, 40), t('menu.chronicle'), { accent: '#9fd7ff', size: 12 })) {
     action = 'stats';
   }
   if (
-    ui.button(rect(bx + halfW + 10, by, halfW, 40), t('menu.trials'), {
+    ui.button(rect(bx + thirdW + 6, by, thirdW, 40), t('menu.trials'), {
       accent: PALETTE.gold,
-      size: 13,
+      size: 12,
       sub: `${meta.achievementCount} / ${meta.achievementTotal}`,
     })
   ) {
     action = 'trials';
+  }
+  if (
+    ui.button(rect(bx + (thirdW + 6) * 2, by, thirdW, 40), t('menu.bestiary'), {
+      accent: PALETTE.bloodBright,
+      size: 12,
+      sub: `${BESTIARY_IDS.filter((id) => isEnemyKnown(meta.lifetime, id)).length} / ${BESTIARY_IDS.length}`,
+    })
+  ) {
+    action = 'bestiary';
   }
   by += 48;
 

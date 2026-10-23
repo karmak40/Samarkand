@@ -3,6 +3,7 @@ import { HORDE_LEVELS } from '../balance';
 import { RunStats } from '../stats/tracker';
 import { ASCENSION_RUNGS } from '../balance';
 import { MAX_ASCENSION } from './ascension';
+import { BESTIARY_IDS } from './bestiary';
 import { MetaProgress } from './meta';
 import { SYNERGIES } from './synergy';
 import { DEFAULT_SPECIES_ID, SPECIES } from './species';
@@ -497,6 +498,34 @@ describe('synergies in the lifetime record', () => {
     const all = SYNERGIES.map((s) => s.id);
     expect(meta.recordRun(formed(...all.slice(1)), 0).map((a) => a.id)).not.toContain('synergy-codex');
     expect(meta.recordRun(formed(all[0]!), 0).map((a) => a.id)).toContain('synergy-codex');
+  });
+});
+
+describe('the bestiary in the lifetime record', () => {
+  it('counts the runs each defender was met in, and who killed you', () => {
+    const meta = new MetaProgress();
+    const first = finishedRun('death', { killerId: 'knight' });
+    first.recordEncounter('peasant');
+    first.recordEncounter('knight');
+    meta.recordRun(first, 0);
+
+    const second = finishedRun('victory');
+    second.recordEncounter('peasant');
+    meta.recordRun(second, 0);
+
+    expect(meta.lifetime.enemiesMet).toEqual({ peasant: 2, knight: 1 });
+    expect(meta.lifetime.deathsByEnemy).toEqual({ knight: 1 });
+  });
+
+  it('pays the bestiary trial once everyone has been met', () => {
+    const meta = new MetaProgress();
+    const run = finishedRun('death');
+    for (const id of BESTIARY_IDS.slice(1)) run.recordEncounter(id);
+    expect(meta.recordRun(run, 0).map((a) => a.id)).not.toContain('bestiary-full');
+
+    const last = finishedRun('death');
+    last.recordEncounter(BESTIARY_IDS[0]!);
+    expect(meta.recordRun(last, 0).map((a) => a.id)).toContain('bestiary-full');
   });
 });
 
