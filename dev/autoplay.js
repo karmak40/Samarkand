@@ -144,7 +144,7 @@ export function autoplay({ ticks = 20000, chaseDistance = 170, dash = true } = {
       lastRoom = s.room;
     }
     if (s.cleared && !lastCleared) {
-      events.push({ tick, cleared: s.room, elapsed: Number(s.elapsed.toFixed(1)), kills: s.kills, hp: s.hp });
+      events.push({ tick, cleared: s.room, elapsed: Number(s.elapsed.toFixed(1)), kills: s.kills, total: s.humansTotal, hp: s.hp });
     }
     lastCleared = s.cleared;
 

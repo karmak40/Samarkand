@@ -35,8 +35,15 @@ interface Snapshot {
  */
 const AUTOPLAY_URL = '/dev/autoplay.js';
 
+/** A settlement falling, as the bot logs it: kills so far and the room's head count. */
+interface ClearedEvent {
+  cleared: number;
+  kills: number;
+  total: number;
+}
+
 interface Autoplay {
-  autoplay(options?: { ticks?: number }): { final: Snapshot; errors: string[] };
+  autoplay(options?: { ticks?: number }): { final: Snapshot; errors: string[]; events: Array<Partial<ClearedEvent>> };
 }
 
 declare global {
@@ -103,17 +110,24 @@ test('clears a settlement end to end', async ({ page }, testInfo) => {
   const errors = watchForErrors(page);
   await openGame(page);
 
-  const final = await page.evaluate(async (url) => {
+  const { final, events } = await page.evaluate(async (url) => {
     const game = window.samarkand;
     const bot = (await import(url)) as Autoplay;
     game.debugBeginRun(4242);
-    return bot.autoplay({ ticks: 4000 }).final;
+    return bot.autoplay({ ticks: 4000 });
   }, AUTOPLAY_URL);
 
   // The bot walks to the portal once a settlement falls, so reaching a second stop is
   // proof the whole loop closed: clear, portal, map, next arena.
   expect(final.room).toBeGreaterThan(0);
-  expect(final.kills).toBeGreaterThan(5);
+  // ...and the first settlement fell to the fight, not to the anti-stall guard, which
+  // ends a stuck room by removing its survivors without a kill. A fixed kill count
+  // can't tell those apart — the room's own head count varies, and a five-defender
+  // room cleared honestly used to fail "more than five kills".
+  const cleared = events.find((e): e is ClearedEvent => e.cleared !== undefined);
+  expect(cleared, 'the first settlement never fell').toBeDefined();
+  expect(cleared!.total).toBeGreaterThan(0);
+  expect(cleared!.kills).toBeGreaterThanOrEqual(cleared!.total);
   expect(final.frameErrors).toBe(0);
   expect(errors).toEqual([]);
 });
