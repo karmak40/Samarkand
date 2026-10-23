@@ -3071,6 +3071,7 @@ export const MONSTER_AURA_TUNING = {
 // Horde mode's own balance numbers live in `balance.horde.ts` now, split out so
 // they're easier to find and tune independently of the campaign sheet above.
 export { HORDE_LEVELS, HORDE_ARENA_CONFIG, HORDE_WAVE_CONFIG } from './balance.horde';
+export { SYNERGIES, SYNERGY_TUNING, type SynergyDef } from './balance.synergy';
 export { ASCENSION_RUNGS, ASCENSION_SOUL_BONUS_PER_RUNG, type AscensionRule, type AscensionRung } from './balance.ascension';
 
 // Re-exported so a consumer that only needs the raw modifier shape doesn't have to

@@ -4,6 +4,7 @@ import { BOSS_IDS } from '../entities/human';
 import { t } from '../i18n';
 import type { RunStats } from '../stats/tracker';
 import { MAX_ASCENSION } from './ascension';
+import { SYNERGIES } from './synergy';
 
 /**
  * Trials — long-term goals read straight off the tracker.
@@ -34,6 +35,8 @@ export interface LifetimeSnapshot {
   dailyRuns: number;
   /** Horde attempts, ever — kept apart from `runs`' campaign meaning nowhere else. */
   hordeRuns: number;
+  /** Runs each synergy has formed in, by synergy id. */
+  synergiesFound: Record<string, number>;
   killsByEnemy: Record<string, number>;
 }
 
@@ -212,6 +215,30 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
     target: BOSS_IDS.length,
     measure: (ctx) => BOSS_IDS.filter((id) => (ctx.lifetime.killsByEnemy[id] ?? 0) > 0).length,
     vars: { n: BOSS_IDS.length },
+  },
+  // Synergies form in any mode, so these judge Horde runs too.
+  {
+    id: 'synergy-first',
+    scope: 'run',
+    reward: 30,
+    target: 1,
+    measure: (ctx) => (ctx.run && ctx.run.synergiesFormed.length > 0 ? 1 : 0),
+  },
+  {
+    id: 'synergy-trio',
+    scope: 'run',
+    reward: 100,
+    target: 1,
+    measure: (ctx) => (ctx.run && ctx.run.synergiesFormed.length >= 3 ? 1 : 0),
+    vars: { n: 3 },
+  },
+  {
+    id: 'synergy-codex',
+    scope: 'life',
+    reward: 150,
+    target: SYNERGIES.length,
+    measure: (ctx) => SYNERGIES.filter((s) => (ctx.lifetime.synergiesFound[s.id] ?? 0) > 0).length,
+    vars: { n: SYNERGIES.length },
   },
   lifeTrial('ruin', 60, 1000, (l) => l.totalBuildings),
   lifeTrial('veteran', 60, 25, (l) => l.runs),

@@ -196,6 +196,7 @@ describe('trials', () => {
       totalBuildings: 0,
       dailyRuns: 0,
       hordeRuns: 0,
+      synergiesFound: {},
       killsByEnemy: kills,
     });
 

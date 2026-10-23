@@ -93,7 +93,16 @@ export type BehaviorFlag =
   | 'razeBuildings'
   | 'terrorAura'
   | 'secondWind'
-  | 'glassCannon';
+  | 'glassCannon'
+  // Granted only by synergies (see `progression/synergy.ts`), never by a card.
+  | 'synFuneralPyre'
+  | 'synSmolderingPlague'
+  | 'synShatter'
+  | 'synReaper'
+  | 'synStormSwarm'
+  | 'synDreadGaze'
+  | 'synFrozenStorm'
+  | 'synBloodHarvest';
 
 export interface StatModifier {
   key: StatKey;

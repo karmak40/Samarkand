@@ -4,6 +4,7 @@ import { RunStats } from '../stats/tracker';
 import { ASCENSION_RUNGS } from '../balance';
 import { MAX_ASCENSION } from './ascension';
 import { MetaProgress } from './meta';
+import { SYNERGIES } from './synergy';
 import { DEFAULT_SPECIES_ID, SPECIES } from './species';
 import { UNLOCKS, unlockKey } from './unlocks';
 
@@ -465,6 +466,37 @@ describe('ascension ladder', () => {
     expect(earned(0)).not.toContain('ascent-first');
     expect(earned(5)).toEqual(expect.arrayContaining(['ascent-first', 'ascent-half']));
     expect(earned(MAX_ASCENSION)).toContain('ascent-summit');
+  });
+});
+
+describe('synergies in the lifetime record', () => {
+  const formed = (...ids: string[]): RunStats => {
+    const run = finishedRun('death');
+    for (const id of ids) run.recordSynergy(id);
+    return run;
+  };
+
+  it('counts the runs each synergy formed in', () => {
+    const meta = new MetaProgress();
+    meta.recordRun(formed('funeral-pyre'), 0);
+    meta.recordRun(formed('funeral-pyre', 'shatter'), 0);
+    expect(meta.lifetime.synergiesFound).toEqual({ 'funeral-pyre': 2, shatter: 1 });
+  });
+
+  it('pays the synergy trials, in any mode', () => {
+    const meta = new MetaProgress();
+    const first = meta.recordRun(formed('reaper'), 0, { horde: { level: 1, wave: 3 } }).map((a) => a.id);
+    expect(first).toContain('synergy-first');
+
+    const trio = meta.recordRun(formed('reaper', 'shatter', 'storm-swarm'), 0).map((a) => a.id);
+    expect(trio).toContain('synergy-trio');
+  });
+
+  it('pays the codex once every synergy has formed at least once', () => {
+    const meta = new MetaProgress();
+    const all = SYNERGIES.map((s) => s.id);
+    expect(meta.recordRun(formed(...all.slice(1)), 0).map((a) => a.id)).not.toContain('synergy-codex');
+    expect(meta.recordRun(formed(all[0]!), 0).map((a) => a.id)).toContain('synergy-codex');
   });
 });
 

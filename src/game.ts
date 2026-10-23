@@ -1,7 +1,14 @@
 import { Ambience } from './audio/ambience';
 import { AudioEngine } from './audio/engine';
 import { SoundBank } from './audio/sfx';
-import { BUILDING_HP_SCALE_PER_ROOM_INDEX, HORDE_LEVELS, HORDE_WAVE_CONFIG, ON_KILL_EFFECTS } from './balance';
+import {
+  BUILDING_HP_SCALE_PER_ROOM_INDEX,
+  HORDE_LEVELS,
+  HORDE_WAVE_CONFIG,
+  MONSTER_BURNING_GROUND,
+  ON_KILL_EFFECTS,
+  SYNERGY_TUNING,
+} from './balance';
 import { type AdResult, type AdService, SimulatedAdService } from './core/ads';
 import { type AnalyticsService, biomeTag, NoAnalytics, RecordingAnalytics, roomTag } from './core/analytics';
 import { Camera } from './core/camera';
@@ -17,6 +24,7 @@ import { getBoon } from './progression/boons';
 import { dailySeed } from './progression/daily';
  import { ascensionEffects, type AscensionEffects } from './progression/ascension';
 import { applyCurse, curseName, getCurse, rollCurses } from './progression/curses';
+import { type BehaviorFlag } from './progression/stats';
 import { drawMutations, getMutation, isEvolutionRoom, type Mutation } from './progression/evolution';
 import { type CheckpointBuild, MetaProgress } from './progression/meta';
 import { EFFECTS_SCALE, SHAKE_SCALE } from './progression/settings';
@@ -913,6 +921,10 @@ export class Game {
         t('skill.flesh-burst.name'),
         { color: '#c0343c', knockback: cfg.knockback },
       );
+      // Funeral pyre: the blast leaves the corpse burning.
+      if (stats.has('synFuneralPyre')) {
+        this.addScorchedGround(human.x, human.y, SYNERGY_TUNING.pyreRadiusMult, 1, t('synergy.funeral-pyre.name'));
+      }
     }
 
     if (stats.has('poisonCloud')) {
@@ -934,6 +946,16 @@ export class Game {
           sourceLabel: t('effect.plagueCloud'),
         },
       });
+      // Smoldering plague: the cloud catches, burning as well as poisoning.
+      if (stats.has('synSmolderingPlague')) {
+        this.addScorchedGround(
+          human.x,
+          human.y,
+          cfg.radius / MONSTER_BURNING_GROUND.radius,
+          SYNERGY_TUNING.plagueFireDpsMult,
+          t('synergy.smoldering-plague.name'),
+        );
+      }
     }
 
     if (stats.has('fearOnKill')) {
@@ -976,10 +998,39 @@ export class Game {
     }
 
     if (stats.has('devourCorpses')) {
-      world.spawnPickup('blood', human.x, human.y, ON_KILL_EFFECTS.devourCorpses.baseAmount + this.roomIndex);
+      // Blood harvest: a body that was already bleeding gives up more.
+      const bled = stats.has('synBloodHarvest') && human.statuses.has('bleed') ? SYNERGY_TUNING.bloodHarvestMult : 1;
+      world.spawnPickup('blood', human.x, human.y, (ON_KILL_EFFECTS.devourCorpses.baseAmount + this.roomIndex) * bled);
     }
 
     void sourceLabel;
+  }
+
+  /**
+   * A patch of burning ground the monster owns — the scorched-earth patch a shot
+   * leaves, scaled. Synergies that set things alight lay this rather than inventing
+   * a fire of their own, so every fire in the game reads and hurts the same.
+   */
+  private addScorchedGround(x: number, y: number, radiusMult: number, dpsMult: number, sourceLabel: string): void {
+    const stats = this.monster.stats;
+    const cfg = MONSTER_BURNING_GROUND;
+    this.world.addGroundHazard({
+      x,
+      y,
+      radius: cfg.radius * radiusMult * stats.get('areaSize'),
+      life: cfg.life,
+      dps: stats.get('damage') * cfg.dpsFraction * dpsMult * stats.damageMultiplierFor('fire'),
+      type: 'fire',
+      color: '#ff7b31',
+      sourceLabel,
+      status: {
+        id: 'burn',
+        duration: cfg.burnDuration,
+        stacks: 1,
+        power: stats.get('damage') * cfg.burnPowerFraction,
+        sourceLabel,
+      },
+    });
   }
 
   private loadRoom(nodeId: number): void {
@@ -2572,6 +2623,15 @@ export class Game {
     return true;
   }
 
+  /**
+   * Dev: hand the monster a behaviour as if a card had, so a synergy can be formed
+   * on demand. The synergy itself forms on the next stepped frame, announced and
+   * recorded the way a real pick's would be.
+   */
+  debugGrantBehavior(flag: BehaviorFlag): void {
+    this.monster.stats.addBehavior(flag);
+  }
+
   /** Dev: make the monster strong enough to reach late content for inspection. */
   debugBuff(): void {
     this.monster.stats.addModifier({ key: 'maxHp', flat: 5000, source: 'debug' });
@@ -2639,6 +2699,8 @@ export class Game {
       daily: this.isDailyRun,
       room: this.roomIndex,
       ascension: this.ascension.level,
+      synergies: this.monster ? this.monster.synergies.list.map((s) => s.id) : [],
+      synergiesFormed: this.tracker ? [...this.tracker.synergiesFormed] : [],
       hordeLevel: this.hordeLevel,
       hordeElapsed: Number(this.hordeElapsed.toFixed(1)),
       hordeTargetSeconds: this.hordeTargetSeconds,

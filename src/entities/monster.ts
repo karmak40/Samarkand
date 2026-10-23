@@ -13,6 +13,7 @@ import {
   MONSTER_REVIVE_TUNING,
   MONSTER_SHOT_TUNING,
   MONSTER_XP_CURVE,
+  SYNERGY_TUNING,
 } from '../balance';
 import {
   type DamageOptions,
@@ -35,6 +36,7 @@ import {
 } from '../progression/evolution';
 import { DEFAULT_SPECIES_ID, resolveSpecies, speciesBody, type Species } from '../progression/species';
 import { StatSheet } from '../progression/stats';
+import { SynergyTracker, synergyName, type SynergyDef } from '../progression/synergy';
 import { drawMonster } from '../render/monster-render';
 import type { World } from '../world/world';
 import { Combatant, type DeathContext } from './entity';
@@ -97,6 +99,9 @@ export class Monster extends Combatant {
   soulsThisRun = 0;
   /** Scales every soul picked up — below 1 on the ascension ladder's leaner rungs. */
   soulGainMultiplier = 1;
+
+  /** Synergies formed from the behaviours this body holds; kept current in `update`. */
+  readonly synergies = new SynergyTracker();
 
   // --- experience -----------------------------------------------------------
   /** Every soul absorbed is also experience; the two are tracked separately so
@@ -641,6 +646,19 @@ export class Monster extends Combatant {
     return { packets, statuses };
   }
 
+  /**
+   * The execute line for this target: raised on a chilled one by the shatter
+   * synergy, on a frightened one by the reaper — a body already breaking is
+   * easier to finish.
+   */
+  private executeThresholdFor(human: Human, base: number): number {
+    const cfg = SYNERGY_TUNING;
+    const chilled = human.statuses.has('chill') || human.statuses.has('freeze');
+    const boosted =
+      (this.stats.has('synShatter') && chilled) || (this.stats.has('synReaper') && human.statuses.has('fear'));
+    return boosted ? Math.min(base * cfg.executeThresholdMult, cfg.executeThresholdCap) : base;
+  }
+
   private rollCrit(world: World): boolean {
     return world.rng.next() < this.stats.get('critChance');
   }
@@ -727,7 +745,7 @@ export class Monster extends Combatant {
         onHit: (hitTarget, w) => {
           if (executeThreshold > 0 && hitTarget.faction === 'human') {
             const human = hitTarget as Human;
-            if (human.healthFraction <= executeThreshold && human.archetype.role !== 'boss') {
+            if (human.healthFraction <= this.executeThresholdFor(human, executeThreshold) && human.archetype.role !== 'boss') {
               human.takeDamage(
                 {
                   packets: [{ type: 'true', amount: human.hp + 1 }],
@@ -846,9 +864,34 @@ export class Monster extends Combatant {
             stacks: nova.chillStacks,
             sourceLabel: t('effect.frostNova'),
           },
+          // Frozen storm: the nova carries a charge, softening all it touches.
+          ...(this.stats.has('synFrozenStorm')
+            ? [
+                {
+                  id: 'shock' as const,
+                  duration: SYNERGY_TUNING.stormShockDuration,
+                  stacks: SYNERGY_TUNING.stormShockStacks,
+                  sourceLabel: t('synergy.frozen-storm.name'),
+                },
+              ]
+            : []),
         ],
       });
     }
+  }
+
+  /**
+   * A synergy just formed. Loud on purpose — the combination is the moment the
+   * build becomes more than its parts, and a player who doesn't notice it might
+   * as well not have it.
+   */
+  private announceSynergy(def: SynergyDef, world: World): void {
+    const name = synergyName(def);
+    world.tracker.recordSynergy(def.id);
+    world.texts.add(this.x, this.y - this.radius - 48, t('text.synergy', { name }).toUpperCase(), def.color, 20, 1.6);
+    world.particles.ring(this.x, this.y, def.color, 120, 0.7);
+    world.camera.shake(3);
+    world.sound.mutation();
   }
 
   // ---- per-frame -----------------------------------------------------------
@@ -879,6 +922,8 @@ export class Monster extends Combatant {
   override update(dt: number, world: World): void {
     this.updateCommon(dt, world);
     if (!this.alive) return;
+
+    for (const def of this.synergies.refresh(this.stats)) this.announceSynergy(def, world);
 
     if (this.dashActive > 0) {
       this.dashActive -= dt;
@@ -1049,6 +1094,16 @@ export class Monster extends Combatant {
           world,
           this,
         );
+        // Storm swarm: each strike arcs on to the nearest neighbours.
+        if (this.stats.has('synStormSwarm')) {
+          world.chainLightning(
+            human,
+            [{ type: 'lightning', amount: damage * SYNERGY_TUNING.swarmChainDamageFraction }],
+            SYNERGY_TUNING.swarmChainJumps,
+            MONSTER_SHOT_TUNING.chainLightningRange,
+            t('synergy.storm-swarm.name'),
+          );
+        }
       }
     }
 
@@ -1096,7 +1151,17 @@ export class Monster extends Combatant {
       const radius = MONSTER_AURA_TUNING.terrorAuraRadius * this.stats.get('areaSize');
       const nearby = world.acquireHumanBuffer();
       world.humansInRadiusInto(this.x, this.y, radius, nearby);
+      const gaze = this.stats.has('synDreadGaze');
       for (const human of nearby) {
+        // Dread gaze: even those who hold the line are marked by it.
+        if (gaze) {
+          human.statuses.apply({
+            id: 'curse',
+            duration: SYNERGY_TUNING.gazeCurseDuration,
+            stacks: SYNERGY_TUNING.gazeCurseStacks,
+            sourceLabel: t('synergy.dread-gaze.name'),
+          });
+        }
         if (human.archetype.role === 'boss') continue;
         // Only the weak break; knights and priests hold the line.
         if (human.archetype.courage >= MONSTER_AURA_TUNING.terrorAuraCourageThreshold) continue;

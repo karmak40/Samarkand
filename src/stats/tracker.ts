@@ -117,6 +117,8 @@ export class RunStats {
   readonly skillsTaken: Array<{ id: string; name: string; rarity: string; room: number }> = [];
   readonly mutationsTaken: Array<{ id: string; name: string; room: number }> = [];
   readonly cursesTaken: Array<{ id: string; name: string; room: number }> = [];
+  /** Synergy ids in the order they formed; each at most once per run. */
+  readonly synergiesFormed: string[] = [];
 
   // --- graph ----------------------------------------------------------------
   readonly dpsSeries: DpsSample[] = [];
@@ -275,6 +277,10 @@ export class RunStats {
       this.lowestHealthFraction = fraction;
       if (fraction > 0 && fraction < 0.15) this.closeCalls++;
     }
+  }
+
+  recordSynergy(id: string): void {
+    if (!this.synergiesFormed.includes(id)) this.synergiesFormed.push(id);
   }
 
   recordSkill(id: string, name: string, rarity: string): void {

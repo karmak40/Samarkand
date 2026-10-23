@@ -55,6 +55,8 @@ export interface LifetimeStats {
   /** Horde attempts and arenas survived, ever. */
   hordeRuns: number;
   hordeVictories: number;
+  /** Runs each synergy has formed in, by synergy id. */
+  synergiesFound: Record<string, number>;
 }
 
 /** Personal bests on one Horde arena. */
@@ -180,6 +182,7 @@ function emptyLifetime(): LifetimeStats {
     dailyRuns: 0,
     hordeRuns: 0,
     hordeVictories: 0,
+    synergiesFound: {},
   };
 }
 
@@ -663,6 +666,9 @@ export class MetaProgress implements ContentGate {
     }
     for (const mutation of run.mutationsTaken) {
       l.mutationPicks[mutation.id] = (l.mutationPicks[mutation.id] ?? 0) + 1;
+    }
+    for (const id of run.synergiesFormed) {
+      l.synergiesFound[id] = (l.synergiesFound[id] ?? 0) + 1;
     }
     if (run.outcome === 'death' && run.killedBy) {
       l.deathsBySource[run.killedBy] = (l.deathsBySource[run.killedBy] ?? 0) + 1;

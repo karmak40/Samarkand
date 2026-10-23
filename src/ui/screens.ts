@@ -16,6 +16,14 @@ import { type Mutation } from '../progression/evolution';
 import { type MetaProgress } from '../progression/meta';
 import { getCard, RARITY, tagLabel, type RawModifier, type SkillCard } from '../progression/skills';
 import {
+  getSynergy,
+  SYNERGIES,
+  synergiesCompletedBy,
+  synergyDescription,
+  synergyName,
+  type SynergyDef,
+} from '../progression/synergy';
+import {
   formatStat,
   LOWER_IS_BETTER,
   statBarFraction,
@@ -144,6 +152,7 @@ export function drawCardSelect(
       const zone = ui.hitZone(slotBounds);
       const hovered = zone.hovered;
       const style = RARITY[card.rarity];
+      const completes = synergiesCompletedBy(context.stats, card.behaviors);
 
       // Hovered card lifts slightly — cheap, readable affordance.
       const lift = hovered ? 8 : 0;
@@ -151,7 +160,7 @@ export function drawCardSelect(
 
       ui.panel(bounds, {
         fill: hovered ? 'rgba(30,26,32,0.97)' : 'rgba(16,15,19,0.95)',
-        border: hovered ? style.glow : style.color,
+        border: completes[0]?.color ?? (hovered ? style.glow : style.color),
         radius: 8,
       });
 
@@ -193,6 +202,8 @@ export function drawCardSelect(
         lineHeight: 20,
       });
 
+      drawSynergyBadge(ui, completes, bounds.x + bounds.w / 2, bounds.y + bounds.h - 66, bounds.w - 24, 'center');
+
       // Tags along the bottom.
       let tagX = bounds.x + 18;
       const tagY = bounds.y + bounds.h - 46;
@@ -225,7 +236,7 @@ export function drawCardSelect(
       if (zone.clicked) result.picked = i;
     });
   } else {
-    drawStackedCards(ui, cards, layout.slots, (i, clicked) => {
+    drawStackedCards(ui, cards, layout.slots, context.stats, (i, clicked) => {
       if (clicked) result.picked = i;
     });
   }
@@ -285,6 +296,7 @@ function drawStackedCards(
   ui: Ui,
   cards: readonly SkillCard[],
   slots: readonly CardSlot[],
+  stats: StatSheet,
   onCard: (index: number, clicked: boolean) => void,
 ): void {
   cards.forEach((card, i) => {
@@ -292,10 +304,11 @@ function drawStackedCards(
     const zone = ui.hitZone(bounds);
     const hovered = zone.hovered;
     const style = RARITY[card.rarity];
+    const completes = synergiesCompletedBy(stats, card.behaviors);
 
     ui.panel(bounds, {
       fill: hovered ? 'rgba(30,26,32,0.97)' : 'rgba(16,15,19,0.95)',
-      border: hovered ? style.glow : style.color,
+      border: completes[0]?.color ?? (hovered ? style.glow : style.color),
       radius: 8,
     });
 
@@ -325,6 +338,8 @@ function drawStackedCards(
       lineHeight: 15,
     });
 
+    drawSynergyBadge(ui, completes, textX, bounds.y + bounds.h - 12, bounds.w - (textX - bounds.x) - 40, 'left');
+
     ui.text(`${i + 1}`, bounds.x + bounds.w - 14, bounds.y + bounds.h - 14, {
       size: 11,
       color: hovered ? style.glow : PALETTE.dim,
@@ -334,6 +349,31 @@ function drawStackedCards(
     });
 
     onCard(i, zone.clicked);
+  });
+}
+
+/**
+ * The line on a card or mutation whose pick would complete a synergy — named, so
+ * the player can plan the pair instead of discovering it by accident.
+ */
+function drawSynergyBadge(
+  ui: Ui,
+  completes: readonly SynergyDef[],
+  x: number,
+  y: number,
+  maxWidth: number,
+  align: 'left' | 'center',
+): void {
+  const first = completes[0];
+  if (!first) return;
+  ui.fittedText(t('cardDraft.synergy', { name: completes.map(synergyName).join(' · ') }).toUpperCase(), x, y, {
+    size: 12,
+    color: first.color,
+    align,
+    baseline: 'middle',
+    bold: true,
+    letterSpacing: 1,
+    maxWidth,
   });
 }
 
@@ -551,12 +591,14 @@ export function drawMutationSelect(
       const bounds = layout.slots[i]!.bounds;
       const zone = ui.hitZone(bounds);
       const hovered = zone.hovered;
+      const completes = synergiesCompletedBy(stats, mutation.behaviors);
 
       ui.panel(bounds, {
         fill: hovered ? 'rgba(34,24,42,0.97)' : 'rgba(18,14,22,0.95)',
-        border: hovered ? '#d4a8ff' : '#6b3fa0',
+        border: completes[0]?.color ?? (hovered ? '#d4a8ff' : '#6b3fa0'),
         radius: 8,
       });
+      drawSynergyBadge(ui, completes, bounds.x + 18, bounds.y + bounds.h - 12, bounds.w - 36, 'left');
 
       ui.fittedText(mutation.name, bounds.x + 18, bounds.y + 22, {
         size: 17,
@@ -588,12 +630,14 @@ export function drawMutationSelect(
       const zone = ui.hitZone(slotBounds);
       const hovered = zone.hovered;
       const bounds = rect(slotBounds.x, slotBounds.y - (hovered ? 8 : 0), slotBounds.w, slotBounds.h);
+      const completes = synergiesCompletedBy(stats, mutation.behaviors);
 
       ui.panel(bounds, {
         fill: hovered ? 'rgba(34,24,42,0.97)' : 'rgba(18,14,22,0.95)',
-        border: hovered ? '#d4a8ff' : '#6b3fa0',
+        border: completes[0]?.color ?? (hovered ? '#d4a8ff' : '#6b3fa0'),
         radius: 8,
       });
+      drawSynergyBadge(ui, completes, bounds.x + bounds.w / 2, bounds.y + bounds.h - 48, bounds.w - 24, 'center');
 
       ui.text(mutation.name, bounds.x + bounds.w / 2, bounds.y + 46, {
         size: 22,
@@ -1074,6 +1118,7 @@ function drawResultsRun(
   bounds: ReturnType<typeof rect>,
   options: { panel?: boolean } = {},
 ): number {
+  const synergies = tracker.synergiesFormed.map(getSynergy).filter((d): d is SynergyDef => d !== undefined);
   if (options.panel !== false) ui.panel(bounds, { fill: 'rgba(12,11,15,0.85)' });
   const clipped = bounds.h > 0;
   if (clipped) {
@@ -1085,6 +1130,17 @@ function drawResultsRun(
   const x = bounds.x + 20;
   const w = bounds.w - 40;
   let y = bounds.y + 28;
+
+  // Synergies first: they are what made this build this build.
+  if (synergies.length > 0) {
+    ui.heading(t('heading.synergies'), x, y, w);
+    y += 22;
+    for (const def of synergies) {
+      ui.text(synergyName(def), x, y, { size: 13, color: def.color, baseline: 'middle', bold: true, maxWidth: w });
+      y += 19;
+    }
+    y += 14;
+  }
 
   ui.heading(t('heading.victims'), x, y, w);
   y += 24;
@@ -1737,6 +1793,11 @@ function drawChronicleHabits(ui: Ui, meta: MetaProgress, x: number, top: number,
     y += 20;
   }
 
+  y += 6;
+  const found = SYNERGIES.filter((def) => (l.synergiesFound[def.id] ?? 0) > 0).length;
+  ui.statRow(t('lifetime.synergiesFound'), `${found} / ${SYNERGIES.length}`, x, y, w, { size: 13, color: PALETTE.gold });
+  y += 20;
+
   const nemesis = meta.nemesis();
   if (nemesis) {
     y += 14;
@@ -1895,15 +1956,33 @@ function drawBuildSheetStats(ui: Ui, monster: Monster, tracker: RunStats, panel:
   y += 12;
   ui.heading(t('heading.traits'), x, y, w);
   y += 22;
-  const behaviors = monster.stats.behaviorList();
+  // A synergy's granted behaviour is listed under its own name below, not as a trait.
+  const behaviors = monster.stats.behaviorList().filter((flag) => !SYNERGIES.some((s) => s.grants === flag));
   if (behaviors.length === 0) {
     ui.text(t('buildSheet.noTraits'), x, y, { size: 13, color: PALETTE.dim, italic: true, baseline: 'middle' });
   } else {
-    ui.paragraph(behaviors.map(behaviorLabel).join(' · '), x, y, w, {
+    y += ui.paragraph(behaviors.map(behaviorLabel).join(' · '), x, y, w, {
       size: 12,
       color: '#c9a0ff',
       lineHeight: 18,
     });
+  }
+
+  const synergies = monster.synergies.list;
+  if (synergies.length > 0) {
+    y += 22;
+    ui.heading(t('heading.synergies'), x, y, w);
+    y += 22;
+    for (const def of synergies) {
+      ui.text(synergyName(def), x, y, { size: 13, color: def.color, baseline: 'middle', bold: true });
+      y += 17;
+      y += ui.paragraph(synergyDescription(def), x, y, w, {
+        size: 11,
+        color: PALETTE.muted,
+        baseline: 'middle',
+        lineHeight: 15,
+      }) + 4;
+    }
   }
 }
 
