@@ -85,6 +85,7 @@ import { BIOME_ROOMS, generateRoom, type PlannedSpawn, type RoomPlan } from './w
   STEPS,
   type TutorialContext,
 } from './progression/tutorial';
+import { type WeeklyModifier, weeklyModifierFor } from './progression/weekly';
 import { keyLabel } from './ui/settings';
 import { type CoachCard } from './ui/tutorial';
 import { generateRunMap, isArenaNode, reachableFrom, type RunMap } from './world/runmap';
@@ -196,6 +197,8 @@ export class Game {
    */
   private readonly ads: AdService;
   private reviveAdUsed = false;
+  /** The week's rule, while a daily hunt is being played under it. */
+  private weekly: WeeklyModifier | null = null;
   /** The results screen's "double the souls for an ad" offer, per finished run. */
   private doubleSouls: DoubleSoulsState = 'none';
 
@@ -535,6 +538,7 @@ export class Game {
     this.quitting = false;
     // Every mode starts on the plain rung; only `beginRun` climbs the ladder.
     this.ascension = ascensionEffects(0);
+    this.weekly = null;
     this.ascensionOpened = null;
   }
 
@@ -553,6 +557,7 @@ export class Game {
     const where = this.hordeLevel !== null ? 'arena' : biomeTag(this.biome);
     this.analytics.design(['run', 'start', this.runMode, this.meta.speciesId, where]);
     if (this.ascension.level > 0) this.analytics.design(['run', 'ascension', `rung${this.ascension.level}`]);
+    if (this.weekly) this.analytics.design(['run', 'weekly', this.weekly.id]);
   }
 
   /**
@@ -568,6 +573,7 @@ export class Game {
     // A daily is compared against every other player on the same seed, so it is
     // always played on the plain rung, whatever the ladder is set to.
     if (!daily) this.applyAscension(this.meta.selectedAscension);
+    else this.applyWeekly(weeklyModifierFor(dailyKey()));
 
     // A checkpoint taken on another rung, or kept while the rung forbids them,
     // is not a head start this run may take — and left in place it would block
@@ -621,12 +627,34 @@ export class Game {
     }
   }
 
+  /**
+   * Put a daily hunt under the week's rule (see `progression/weekly.ts`). Rides on
+   * the same effects object as the ladder — a daily is always on the plain rung, so
+   * the two never meet — plus stat modifiers on the monster.
+   */
+  private applyWeekly(m: WeeklyModifier): void {
+    this.weekly = m;
+    this.ascension = {
+      ...this.ascension,
+      enemyHp: m.enemyHp ?? 1,
+      enemyDamage: m.enemyDamage ?? 1,
+      enemyBudget: m.enemyBudget ?? 1,
+      soulReward: m.soulReward ?? 1,
+    };
+    if (m.monster && m.monster.length > 0) {
+      const source = t('weekly.source');
+      for (const mod of m.monster) this.monster.stats.addModifier({ ...mod, source });
+      this.monster.syncMaxHp(true);
+      this.monster.hp = this.monster.maxHp;
+    }
+  }
+
   /** A human built for this run: its depth's strength, plus the rung's. */
   private makeHuman(id: HumanId, x: number, y: number, tier: number): Human {
     const human = new Human(id, x, y, tier);
     this.tracker.recordEncounter(id);
     const a = this.ascension;
-    if (a.level > 0) {
+    if (a.enemyHp !== 1 || a.enemyDamage !== 1 || a.bossHp !== 1) {
       human.strengthen(a.enemyHp * (human.archetype.role === 'boss' ? a.bossHp : 1), a.enemyDamage);
     }
     return human;
@@ -884,6 +912,7 @@ export class Game {
     this.resetRunState(run.seed, run.daily, species);
     this.hordeLevel = null;
     if (!run.daily) this.applyAscension(run.ascension);
+    else this.applyWeekly(weeklyModifierFor(run.dailyKey));
 
     this.runRng.setState(run.biomeRngState);
     this.generateBiome(run.biome, run.difficultyBase, run.totalRunRooms, run.biomeStartDepth);

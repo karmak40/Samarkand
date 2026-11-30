@@ -1,3 +1,4 @@
+import { weeklyModifier } from '../progression/weekly';
 import { HORDE_LEVELS } from '../balance';
 import { DAMAGE_INFO, DAMAGE_TYPES } from '../combat/damage';
 import type { Input } from '../core/input';
@@ -1335,6 +1336,15 @@ export function drawMainMenu(
     action = 'daily';
   }
   by += 54;
+  // The week's rule on the daily, in a line of its own under the button.
+  const week = weeklyModifier();
+  ui.fittedText(
+    t('weekly.line', { name: t(`weekly.${week.id}.name`), rule: t(`weekly.${week.id}.desc`) }),
+    ui.width / 2,
+    by - 1,
+    { size: 11, color: '#8fd6a8', align: 'center', baseline: 'middle', italic: true, maxWidth: Math.min(ui.width - 24, 420), minScale: 0.7 },
+  );
+  by += 18;
 
   if (
     ui.button(rect(bx, by, buttonW, 42), t('menu.horde'), {
