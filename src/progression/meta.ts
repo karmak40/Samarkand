@@ -1,3 +1,4 @@
+import { DEFAULT_SKIN_ID, getSkin } from './skins';
 import { advanceQuests, freshQuestState, type QuestDef, type QuestState, sanitizeQuestState } from './quests';
 import { HORDE_LEVELS } from '../balance';
 import { DAMAGE_TYPES, type DamageType } from '../combat/damage';
@@ -209,6 +210,9 @@ export interface SaveData {
   quests?: QuestState;
   /** Id of the body the next run starts in. */
   speciesId: string;
+  /** Skin worn and skins owned (see `progression/skins.ts`). */
+  skinId?: string;
+  skins?: string[];
   /** Highest biome ever reached. Ratchets up only. */
   deepestBiomeReached: number;
   /** Which biome the next run starts in, capped at `deepestBiomeReached`. */
@@ -362,6 +366,31 @@ export class MetaProgress implements ContentGate {
     // Buying the last locked thing completes a trial; claim it here rather than
     // making the player finish another run before the shelf reads as full.
     this.claimAchievements(null);
+    this.save();
+    return true;
+  }
+
+  // ---- skins ---------------------------------------------------------------
+
+  /** Skins bought; the natural one is always owned and never stored. */
+  readonly ownedSkins = new Set<string>();
+  skinId = DEFAULT_SKIN_ID;
+
+  ownsSkin(id: string): boolean {
+    const skin = getSkin(id);
+    return skin !== undefined && (skin.price === 0 || this.ownedSkins.has(id));
+  }
+
+  /** Buy (if need be) and wear a skin. False when it can't be had right now. */
+  takeSkin(id: string): boolean {
+    const skin = getSkin(id);
+    if (!skin) return false;
+    if (!this.ownsSkin(id)) {
+      if (this.souls < skin.price) return false;
+      this.souls -= skin.price;
+      this.ownedSkins.add(id);
+    }
+    this.skinId = id;
     this.save();
     return true;
   }
@@ -744,6 +773,8 @@ export class MetaProgress implements ContentGate {
       souls: this.souls,
       unlocked: [...this.unlocked],
       speciesId: this.speciesId,
+      skinId: this.skinId,
+      skins: [...this.ownedSkins],
       deepestBiomeReached: this.deepestBiomeReached,
       selectedStartBiome: this.selectedStartBiome,
       hordeLevelUnlocked: this.hordeLevelUnlocked,
@@ -805,6 +836,12 @@ export class MetaProgress implements ContentGate {
       // A body the profile no longer owns (or that this build removed) falls back to
       // the starter rather than leaving the player with an invalid creature.
       this.speciesId = this.canUseSpecies(data.speciesId ?? '') ? data.speciesId! : DEFAULT_SPECIES_ID;
+
+      this.ownedSkins.clear();
+      for (const id of Array.isArray(data.skins) ? data.skins : []) {
+        if (typeof id === 'string' && getSkin(id)) this.ownedSkins.add(id);
+      }
+      this.skinId = typeof data.skinId === 'string' && this.ownsSkin(data.skinId) ? data.skinId : DEFAULT_SKIN_ID;
 
       // Missing on any save older than this feature — defaults both to biome 1,
       // same as if the player had never reached the war-camp.
@@ -912,6 +949,8 @@ export class MetaProgress implements ContentGate {
   reset(): void {
     this.souls = 0;
     this.speciesId = DEFAULT_SPECIES_ID;
+    this.skinId = DEFAULT_SKIN_ID;
+    this.ownedSkins.clear();
     this.deepestBiomeReached = 1;
     this.selectedStartBiome = 1;
     this.hordeLevelUnlocked = 1;

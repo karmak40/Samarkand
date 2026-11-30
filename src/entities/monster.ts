@@ -24,6 +24,7 @@ import {
   type Defenses,
   type PlayerDamageType,
 } from '../combat/damage';
+import { type SkinDef } from '../progression/skins';
 import { type StatusApplication } from '../combat/status';
 import { haptic } from '../core/haptics';
 import { type Input } from '../core/input';
@@ -363,8 +364,18 @@ export class Monster extends Combatant {
    * Boons are applied in the order they were taken, so a later form wins on any
    * value it overwrites (colour, aura) while additive parts simply accumulate.
    */
+  /** Colours the player chose to wear (see `progression/skins.ts`), or null. */
+  private skin: SkinDef['colors'] = null;
+
+  setSkin(colors: SkinDef['colors']): void {
+    this.skin = colors;
+    this.refreshForm();
+  }
+
   private refreshForm(): void {
     const form = cloneBody(this.body);
+    // Under the boons, so a temporary form's tint still shows over a worn skin.
+    if (this.skin) Object.assign(form, this.skin);
     for (const boon of this.boons) boon.def.shape(form);
 
     // Frenzy is a lighter buff with no shape of its own; give it a visible tell.

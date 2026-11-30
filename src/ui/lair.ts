@@ -5,6 +5,7 @@ import { getBoon } from '../progression/boons';
 import { getMutation } from '../progression/evolution';
 import { type MetaProgress } from '../progression/meta';
 import { getCard, RARITY } from '../progression/skills';
+import { type SkinDef, SKINS } from '../progression/skins';
 import { getSpecies, SPECIES, speciesBody, type Species } from '../progression/species';
 import { BASE_STATS, type StatKey } from '../progression/stats';
 import { drawBodyPortrait } from '../render/monster-render';
@@ -14,10 +15,14 @@ import { formatNumber, PALETTE, rect, type Ui } from './widgets';
 
 export type LairAction = 'none' | 'back';
 
-const CATEGORIES: readonly UnlockCategory[] = ['species', 'card', 'mutation', 'boon'];
+/** A lair tab: an unlock category, or the skins, which are cosmetic and kept apart. */
+export type LairTab = UnlockCategory | 'skin';
 
-const CATEGORY_ACCENT: Record<UnlockCategory, string> = {
+const CATEGORIES: readonly LairTab[] = ['species', 'skin', 'card', 'mutation', 'boon'];
+
+const CATEGORY_ACCENT: Record<LairTab, string> = {
   species: '#ff9d7a',
+  skin: '#ff8ad0',
   card: '#9fd7ff',
   mutation: '#c9a0ff',
   boon: '#ffd27a',
@@ -83,7 +88,7 @@ export function drawLair(
   ui: Ui,
   input: Input,
   meta: MetaProgress,
-  state: { category: UnlockCategory; scroll: number },
+  state: { category: LairTab; scroll: number },
   time: number,
 ): LairAction {
   ui.scrim(0.94);
@@ -141,12 +146,14 @@ export function drawLair(
   for (const category of CATEGORIES) {
     // Bodies count the free starters too: '2 / 4' is the honest answer to how many
     // you can play, whereas the purchasable-only count would read '0 / 2'.
-    const all = category === 'species' ? SPECIES : unlocksInCategory(category);
     const owned =
       category === 'species'
         ? SPECIES.filter((sp) => meta.canUseSpecies(sp.id)).length
-        : unlocksInCategory(category).filter((u) => meta.isUnlocked(u.id)).length;
-    const total = all.length;
+        : category === 'skin'
+          ? SKINS.filter((s) => meta.ownsSkin(s.id)).length
+          : unlocksInCategory(category).filter((u) => meta.isUnlocked(u.id)).length;
+    const total =
+      category === 'species' ? SPECIES.length : category === 'skin' ? SKINS.length : unlocksInCategory(category).length;
     const active = state.category === category;
 
     if (
@@ -165,7 +172,8 @@ export function drawLair(
 
   // --- item grid ------------------------------------------------------------
   const bodies = state.category === 'species';
-  const items = bodies ? [] : unlocksInCategory(state.category);
+  const skins = state.category === 'skin';
+  const items = bodies || state.category === 'skin' ? [] : unlocksInCategory(state.category);
   // Two columns need roughly 620px to hold two 220px-minimum cells plus the gap and
   // margins without forcing that floor past the viewport — below it the grid used to
   // hold the column count anyway and spill both columns off the sides.
@@ -177,14 +185,14 @@ export function drawLair(
     columns === 1
       ? Math.max(200, Math.min(430, ui.width - 56))
       : Math.max(220, Math.min(430, (ui.width - 160) / columns - 16));
-  const cellH = bodies ? 140 : 82;
+  const cellH = bodies ? 140 : skins ? 96 : 82;
   const gap = 14;
   const gridW = columns * cellW + (columns - 1) * gap;
   const gridX = (ui.width - gridW) / 2;
   const gridTop = 196;
   const gridBottom = ui.height - 84;
   const visibleRows = Math.max(1, Math.floor((gridBottom - gridTop) / (cellH + gap)));
-  const totalRows = Math.ceil((bodies ? SPECIES.length : items.length) / columns);
+  const totalRows = Math.ceil((bodies ? SPECIES.length : skins ? SKINS.length : items.length) / columns);
   const maxScroll = Math.max(0, totalRows - visibleRows);
 
   // Wheel scrolls the grid; the list is longer than any sensible window.
@@ -198,6 +206,16 @@ export function drawLair(
       const x = gridX + (slot % columns) * (cellW + gap);
       const y = gridTop + Math.floor(slot / columns) * (cellH + gap);
       drawSpeciesCell(ui, meta, SPECIES[i]!, rect(x, y, cellW, cellH), time);
+    }
+  }
+
+  if (skins) {
+    for (let i = 0; i < SKINS.length; i++) {
+      const slot = i - state.scroll * columns;
+      if (slot < 0 || slot >= visibleRows * columns) continue;
+      const x = gridX + (slot % columns) * (cellW + gap);
+      const y = gridTop + Math.floor(slot / columns) * (cellH + gap);
+      drawSkinCell(ui, meta, SKINS[i]!, rect(x, y, cellW, cellH), time);
     }
   }
 
@@ -255,6 +273,58 @@ export function drawLair(
   }
 
   return action;
+}
+
+/**
+ * One skin: the chosen body wearing it, its name, and buy / wear / worn on the same
+ * card — the same one-tap shape as a body card.
+ */
+function drawSkinCell(ui: Ui, meta: MetaProgress, skin: SkinDef, bounds: ReturnType<typeof rect>, time: number): void {
+  const owned = meta.ownsSkin(skin.id);
+  const worn = meta.skinId === skin.id;
+  const affordable = !owned && meta.souls >= skin.price;
+  const body = speciesBody(meta.species);
+  const dressed = skin.colors ? { ...body, ...skin.colors } : body;
+  const accent = dressed.glowColor;
+  const zone = ui.hitZone(bounds);
+  const actionable = !worn && (owned || affordable);
+
+  ui.panel(bounds, {
+    fill: worn ? 'rgba(26,22,18,0.96)' : zone.hovered && actionable ? 'rgba(30,28,34,0.97)' : 'rgba(14,13,17,0.92)',
+    border: worn ? accent : owned ? 'rgba(127,224,138,0.4)' : affordable && zone.hovered ? accent : 'rgba(110,104,92,0.3)',
+    radius: 6,
+    shadow: false,
+  });
+
+  drawBodyPortrait(ui.ctx, dressed, bounds.x + 52, bounds.y + bounds.h / 2, 40, time);
+
+  const textX = bounds.x + 104;
+  ui.text(t(`skin.${skin.id}`), textX, bounds.y + 30, { size: 16, color: accent, baseline: 'middle', bold: true });
+  ui.fittedText(t('skin.hint'), textX, bounds.y + 56, {
+    size: 11,
+    color: PALETTE.dim,
+    baseline: 'middle',
+    maxWidth: bounds.w - 104 - 90,
+    minScale: 0.75,
+  });
+
+  const badgeX = bounds.x + bounds.w - 14;
+  if (worn) {
+    ui.text(t('skin.worn'), badgeX, bounds.y + 30, { size: 11, color: PALETTE.gold, align: 'right', baseline: 'middle', letterSpacing: 1 });
+  } else if (owned) {
+    ui.text(t('skin.wear'), badgeX, bounds.y + 30, {
+      size: 11,
+      color: zone.hovered ? PALETTE.good : PALETTE.muted,
+      align: 'right',
+      baseline: 'middle',
+      letterSpacing: 1,
+    });
+  } else {
+    ui.text(`${skin.price}`, badgeX, bounds.y + 30, { size: 18, color: affordable ? '#cfeaff' : PALETTE.bad, align: 'right', baseline: 'middle', bold: true });
+    ui.text(t('hud.soulsLabel'), badgeX, bounds.y + 48, { size: 9, color: PALETTE.dim, align: 'right', baseline: 'middle' });
+  }
+
+  if (zone.clicked && actionable) meta.takeSkin(skin.id);
 }
 
 /**

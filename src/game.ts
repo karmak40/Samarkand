@@ -30,7 +30,6 @@ import { type BehaviorFlag } from './progression/stats';
 import { drawMutations, getMutation, isEvolutionRoom, type Mutation } from './progression/evolution';
 import { type CheckpointBuild, MetaProgress } from './progression/meta';
 import { EFFECTS_SCALE, SHAKE_SCALE } from './progression/settings';
-import { type UnlockCategory } from './progression/gate';
 import { getCard, type SkillCard, SkillPool } from './progression/skills';
 import { getSpecies, type Species } from './progression/species';
 import { clearSuspendedRun, loadSuspendedRun, saveSuspendedRun, type SuspendedRun } from './progression/suspend';
@@ -66,7 +65,7 @@ import { drawConsent } from './ui/consent';
 import { drawAscensionMenu } from './ui/ascension';
 import { type BestiaryView, drawBestiary, newBestiaryView } from './ui/bestiary';
 import { drawHordeMenu } from './ui/horde';
-import { drawLair } from './ui/lair';
+import { drawLair, type LairTab } from './ui/lair';
 import { drawReviveOffer, newReviveView, type ReviveView } from './ui/revive';
 import { drawSettings, newSettingsView, type SettingsView } from './ui/settings';
 import { drawTouchControls } from './ui/touch-hud';
@@ -85,6 +84,7 @@ import { BIOME_ROOMS, generateRoom, type PlannedSpawn, type RoomPlan } from './w
   STEPS,
   type TutorialContext,
 } from './progression/tutorial';
+import { getSkin } from './progression/skins';
 import { type WeeklyModifier, weeklyModifierFor } from './progression/weekly';
 import { keyLabel } from './ui/settings';
 import { type CoachCard } from './ui/tutorial';
@@ -362,7 +362,7 @@ export class Game {
   private lastHp = 0;
   private menuTime = 0;
   /** Which tab and scroll offset the lair screen is showing. */
-  private readonly lairView: { category: UnlockCategory; scroll: number } = {
+  private readonly lairView: { category: LairTab; scroll: number } = {
     category: 'card',
     scroll: 0,
   };
@@ -512,6 +512,7 @@ export class Game {
 
     this.world = new World(this.runRng.fork(), this.tracker, this.camera, this.sound);
     this.monster = new Monster(0, 0, species);
+    this.monster.setSkin(getSkin(this.meta.skinId)?.colors ?? null);
     this.monster.syncMaxHp(true);
     this.monster.hp = this.monster.maxHp;
     this.world.monster = this.monster;

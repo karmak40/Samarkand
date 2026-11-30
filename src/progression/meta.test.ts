@@ -608,3 +608,33 @@ describe('the unlock catalogue', () => {
     for (const unlock of UNLOCKS) expect(unlock.price).toBeGreaterThan(0);
   });
 });
+
+describe('skins', () => {
+  it('buys once, wears, and survives a save', () => {
+    const meta = new MetaProgress();
+    meta.souls = 1000;
+    expect(meta.ownsSkin('natural')).toBe(true);
+    expect(meta.takeSkin('ember')).toBe(true);
+    expect(meta.souls).toBe(500);
+    expect(meta.takeSkin('natural')).toBe(true);
+    // Owned: wearing it again costs nothing.
+    expect(meta.takeSkin('ember')).toBe(true);
+    expect(meta.souls).toBe(500);
+
+    const again = new MetaProgress();
+    again.load();
+    expect(again.skinId).toBe('ember');
+    expect(again.ownsSkin('ember')).toBe(true);
+  });
+
+  it('refuses what it cannot pay for, and forgets skins it does not know', () => {
+    const meta = new MetaProgress();
+    meta.souls = 10;
+    expect(meta.takeSkin('void')).toBe(false);
+    expect(meta.skinId).toBe('natural');
+    localStorage.setItem('samarkand.save.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('samarkand.save.v1') ?? '{"version":1}'), skinId: 'nope', skins: ['nope'] }));
+    const again = new MetaProgress();
+    again.load();
+    expect(again.skinId).toBe('natural');
+  });
+});
