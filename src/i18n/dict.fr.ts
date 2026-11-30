@@ -975,4 +975,9 @@ export const FR: Record<string, string> = {
   'results.double': "×2 âmes — regarder une pub (+{n})",
   'results.doubleWaiting': "Pub en cours…",
   'results.doubled': "Doublé : +{n} âmes en banque",
+  'touch.rage': "RAGE",
+  'action.rage': "Rage",
+  'text.rage': "RAGE !",
+  'hud.rage': "RAGE",
+  'hud.rageReady': "RAGE — {key}",
 };

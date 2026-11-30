@@ -2965,6 +2965,27 @@ export const MONSTER_XP_CURVE = {
   exponent: 1.5,
 };
 
+/**
+ * Rage — the monster's active ability. A meter filled by killing (and by being hurt),
+ * spent all at once for a few seconds of being more than the build says.
+ *
+ * Sized so it comes up a couple of times a room in the mid game: a village room's
+ * ~25 kills fill it once, a boss on its own fills a third of it. Strong enough to be
+ * worth saving for the moment the room turns, never strong enough to be the build.
+ */
+export const RAGE_TUNING = {
+  seconds: 6,
+  damageBonus: 0.5,
+  attackSpeedBonus: 0.35,
+  moveSpeedBonus: 0.2,
+  /** Damage taken while raging is cut by this share. */
+  damageReduction: 0.25,
+  perKill: 0.04,
+  perBossKill: 0.35,
+  /** Meter gained per share of max health lost: being hurt makes it angry too. */
+  perHealthLost: 0.6,
+} as const;
+
 export const MONSTER_DASH_TUNING = {
   activeSeconds: 0.18,
   /** Velocity kept once the dash ends, so it doesn't fling you into a wall. */

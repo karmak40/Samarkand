@@ -194,3 +194,15 @@ describe('frame cap and handedness', () => {
     expect(sanitizeSettings({ frameCap: 45, leftHanded: 'yes' })).toMatchObject({ frameCap: 60, leftHanded: false });
   });
 });
+
+describe('a binding map saved before Rage existed', () => {
+  it('keeps its keys and gets Rage on its default key', () => {
+    const old = { ...DEFAULT_BINDINGS } as Record<string, string>;
+    delete old.KeyQ;
+    delete old.KeyW;
+    old.KeyI = 'up';
+    const parsed = sanitizeSettings({ bindings: old }).bindings;
+    expect(parsed.KeyI).toBe('up');
+    expect(parsed.KeyQ).toBe('rage');
+  });
+});

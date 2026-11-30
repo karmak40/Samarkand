@@ -6,6 +6,7 @@ import { PALETTE, type Ui } from './widgets';
 
 const BUTTON_LABEL: Record<TouchButtonId, string> = {
   dash: 'touch.dash',
+  rage: 'touch.rage',
   pause: 'touch.pause',
   stats: 'touch.stats',
 };
@@ -20,7 +21,13 @@ const BUTTON_LABEL: Record<TouchButtonId, string> = {
  * every touch as a stick or button in that case, so a control drawn here would be one
  * that doesn't work.
  */
-export function drawTouchControls(ui: Ui, input: Input, mode: TouchControlsMode, leftHanded = false): void {
+export function drawTouchControls(
+  ui: Ui,
+  input: Input,
+  mode: TouchControlsMode,
+  leftHanded = false,
+  rage: { meter: number; active: number } = { meter: 0, active: 0 },
+): void {
   if (mode === 'off') return;
   if (mode === 'auto' && !input.touchDetected) return;
 
@@ -58,10 +65,19 @@ export function drawTouchControls(ui: Ui, input: Input, mode: TouchControlsMode,
     ctx.strokeStyle = held ? PALETTE.bloodBright : 'rgba(232,226,212,0.45)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
+    // Rage's button is its own meter: a ring that fills, then glows when it is ready.
+    if (button.id === 'rage') {
+      const ready = rage.meter >= 1 && rage.active <= 0;
+      ctx.beginPath();
+      ctx.arc(button.x, button.y, button.r - 3, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (rage.active > 0 ? 1 : rage.meter));
+      ctx.strokeStyle = rage.active > 0 ? '#ff5a3a' : ready ? `rgba(255,90,58,${0.65 + 0.35 * Math.sin(performance.now() / 120)})` : 'rgba(255,90,58,0.55)';
+      ctx.lineWidth = ready ? 4 : 3;
+      ctx.stroke();
+    }
     ctx.restore();
 
     ui.text(t(BUTTON_LABEL[button.id]), button.x, button.y, {
-      size: button.id === 'dash' ? 12 : 9,
+      size: button.id === 'dash' ? 12 : button.id === 'rage' ? 10 : 9,
       color: PALETTE.ink,
       align: 'center',
       baseline: 'middle',

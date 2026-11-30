@@ -144,6 +144,9 @@ function isTouchMode(value: unknown): value is TouchControlsMode {
 
 const KNOWN_ACTIONS = new Set<string>(Object.values(DEFAULT_BINDINGS));
 
+/** Actions that saved binding maps from older builds can't know about. */
+const ADDED_LATER = new Set<ActionName>(['rage']);
+
 /**
  * Validate a saved binding map, or reject it whole.
  *
@@ -160,6 +163,15 @@ function sanitizeBindings(raw: unknown): Record<string, ActionName> | null {
     if (typeof code !== 'string' || code.length === 0) continue;
     if (typeof action !== 'string' || !KNOWN_ACTIONS.has(action)) continue;
     bindings[code] = action as ActionName;
+  }
+
+  // An action added after this map was saved (Rage, for one) arrives on its default
+  // key, as long as the player hasn't put something else there — rather than the
+  // whole map being thrown out below for not knowing about it.
+  // Only those: a map missing an action that has always existed is still broken.
+  const known = new Set(Object.values(bindings));
+  for (const [code, action] of Object.entries(DEFAULT_BINDINGS)) {
+    if (ADDED_LATER.has(action) && !known.has(action) && !(code in bindings)) bindings[code] = action;
   }
 
   const bound = new Set(Object.values(bindings));

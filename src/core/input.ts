@@ -19,6 +19,7 @@ export type ActionName =
   | 'left'
   | 'right'
   | 'dash'
+  | 'rage'
   | 'pause'
   | 'stats'
   | 'confirm'
@@ -33,7 +34,7 @@ export type ActionName =
  * driven, and letting those be moved onto a key the menu also uses would leave a
  * player unable to reach the screen that would let them undo it.
  */
-export const REBINDABLE: readonly ActionName[] = ['up', 'down', 'left', 'right', 'dash', 'stats'];
+export const REBINDABLE: readonly ActionName[] = ['up', 'down', 'left', 'right', 'dash', 'rage', 'stats'];
 
 export const DEFAULT_BINDINGS: Readonly<Record<string, ActionName>> = {
   KeyW: 'up',
@@ -46,6 +47,7 @@ export const DEFAULT_BINDINGS: Readonly<Record<string, ActionName>> = {
   ArrowRight: 'right',
   Space: 'dash',
   ShiftLeft: 'dash',
+  KeyQ: 'rage',
   Escape: 'pause',
   Tab: 'stats',
   Enter: 'confirm',

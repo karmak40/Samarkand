@@ -975,4 +975,9 @@ export const DE: Record<string, string> = {
   'results.double': "×2 Seelen — Werbung ansehen (+{n})",
   'results.doubleWaiting': "Werbung läuft…",
   'results.doubled': "Verdoppelt: +{n} Seelen gutgeschrieben",
+  'touch.rage': "ZORN",
+  'action.rage': "Zorn",
+  'text.rage': "ZORN!",
+  'hud.rage': "ZORN",
+  'hud.rageReady': "ZORN — {key}",
 };

@@ -35,6 +35,22 @@ export function drawMonster(ctx: CanvasRenderingContext2D, monster: Monster, wor
   // --- ground shadow --------------------------------------------------------
   drawGroundShadow(ctx, monster.x, monster.y + r * 0.75, r * 1.05, r * 0.4, 0.45);
 
+  // --- rage -----------------------------------------------------------------
+  // A pulsing furnace-red halo for as long as Rage lasts, fading out over its end.
+  if (monster.rageActive > 0) {
+    const fade = Math.min(1, monster.rageActive / 0.8);
+    const pulse = 0.75 + 0.25 * Math.sin(t * 14);
+    const halo = ctx.createRadialGradient(monster.x, monster.y, r * 0.4, monster.x, monster.y, r * 2.4);
+    halo.addColorStop(0, `rgba(255,70,40,${0.42 * fade * pulse})`);
+    halo.addColorStop(1, 'rgba(255,40,20,0)');
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(monster.x, monster.y, r * 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
   // --- aura -----------------------------------------------------------------
   if (body.aura !== 'none' || body.glowStrength > 0.6) {
     ctx.globalCompositeOperation = 'lighter';

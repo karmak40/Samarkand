@@ -4,6 +4,7 @@ import {
   MONSTER_BURNING_GROUND,
   MONSTER_COMBAT_TUNING,
   MONSTER_DASH_TUNING,
+  RAGE_TUNING,
   MONSTER_ELEMENTAL_STATUS_TUNING,
   MONSTER_FRENZY_TUNING,
   MONSTER_FROST_NOVA,
@@ -137,6 +138,12 @@ export class Monster extends Combatant {
   gaitPhase = 0;
   wingPhase = 0;
 
+  // --- rage -----------------------------------------------------------------
+  /** 0..1. Full means Rage can be unleashed (see `RAGE_TUNING`). */
+  rageMeter = 0;
+  /** Seconds of Rage left; above zero while raging. */
+  rageActive = 0;
+
   // --- dash -----------------------------------------------------------------
   private dashCharges = 1;
   private dashRecharge = 0;
@@ -222,13 +229,17 @@ export class Monster extends Combatant {
     }
 
     if (this.frenzyTimer > 0) mult *= 1 + this.frenzyPower * MONSTER_FRENZY_TUNING.damageMultPerPower;
+    if (this.rageActive > 0) mult *= 1 + RAGE_TUNING.damageBonus;
 
     return mult;
   }
 
   /** Effective seconds between attacks, including frenzy. */
   attackInterval(): number {
-    const speed = this.stats.get('attackSpeed') * (this.frenzyTimer > 0 ? 1 + this.frenzyPower : 1);
+    const speed =
+      this.stats.get('attackSpeed') *
+      (this.frenzyTimer > 0 ? 1 + this.frenzyPower : 1) *
+      (this.rageActive > 0 ? 1 + RAGE_TUNING.attackSpeedBonus : 1);
     return 1 / Math.max(0.2, speed);
   }
 
@@ -500,9 +511,16 @@ export class Monster extends Combatant {
       };
     }
 
-    const result = super.takeDamage(options, world, attacker);
+    const result = super.takeDamage(
+      this.rageActive > 0
+        ? { ...options, packets: options.packets.map((p) => ({ ...p, amount: p.amount * (1 - RAGE_TUNING.damageReduction) })) }
+        : options,
+      world,
+      attacker,
+    );
 
     if (result.applied > 0) {
+      this.gainRage((result.applied / Math.max(1, this.maxHp)) * RAGE_TUNING.perHealthLost);
       world.tracker.recordHealth(this.healthFraction);
       // Getting hit briefly protects against follow-ups, so a crowd can't chain-stun.
       if (options.kind === 'attack' || options.kind === 'contact') {
@@ -820,6 +838,30 @@ export class Monster extends Combatant {
     });
   }
 
+  // ---- rage ----------------------------------------------------------------
+
+  get rageReady(): boolean {
+    return this.rageMeter >= 1 && this.rageActive <= 0;
+  }
+
+  /** Fill the meter. Nothing is gained while raging — it is spent, not banked. */
+  gainRage(amount: number): void {
+    if (this.rageActive > 0 || !this.alive) return;
+    this.rageMeter = Math.min(1, this.rageMeter + amount);
+  }
+
+  private tryRage(world: World): void {
+    if (!this.rageReady) return;
+    this.rageMeter = 0;
+    this.rageActive = RAGE_TUNING.seconds;
+    world.tracker.ragesUsed++;
+    world.camera.shake(9);
+    world.sound.bossSpawn(this);
+    haptic('heavy');
+    world.particles.ring(this.x, this.y, '#ff3a24', 150, 0.7);
+    world.texts.add(this.x, this.y - this.radius - 40, t('text.rage'), '#ff5a3a', 24, 1.2);
+  }
+
   // ---- movement ------------------------------------------------------------
 
   private tryDash(world: World, dirX: number, dirY: number): void {
@@ -906,9 +948,13 @@ export class Monster extends Combatant {
     const moving = axis.x !== 0 || axis.y !== 0;
 
     if (input.wasPressed('dash')) this.tryDash(world, axis.x, axis.y);
+    if (input.wasPressed('rage')) this.tryRage(world);
 
     if (this.dashActive <= 0) {
-      const targetSpeed = this.stats.get('moveSpeed') * this.statuses.moveMultiplier();
+      const targetSpeed =
+        this.stats.get('moveSpeed') *
+        this.statuses.moveMultiplier() *
+        (this.rageActive > 0 ? 1 + RAGE_TUNING.moveSpeedBonus : 1);
       const desiredVx = axis.x * targetSpeed;
       const desiredVy = axis.y * targetSpeed;
       // Snappy acceleration, slower deceleration — feels responsive without ice.
@@ -928,6 +974,23 @@ export class Monster extends Combatant {
     if (!this.alive) return;
 
     for (const def of this.synergies.refresh(this.stats)) this.announceSynergy(def, world);
+
+    if (this.rageActive > 0) {
+      this.rageActive = Math.max(0, this.rageActive - dt);
+      // A trail of embers for as long as it lasts.
+      if (Math.random() < dt * 30) {
+        world.particles.emit({
+          count: 1,
+          x: this.x + (Math.random() - 0.5) * this.radius * 1.6,
+          y: this.y + (Math.random() - 0.5) * this.radius * 1.6,
+          color: '#ff4a2e',
+          speed: [10, 40],
+          size: [2, 4],
+          life: [0.3, 0.6],
+          additive: true,
+        });
+      }
+    }
 
     if (this.dashActive > 0) {
       this.dashActive -= dt;

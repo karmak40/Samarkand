@@ -975,4 +975,9 @@ export const UK: Record<string, string> = {
   'results.double': "×2 душ — дивитися рекламу (+{n})",
   'results.doubleWaiting': "Реклама…",
   'results.doubled': "Подвоєно: +{n} душ у скарбниці",
+  'touch.rage': "ЛЮТЬ",
+  'action.rage': "Лють",
+  'text.rage': "ЛЮТЬ!",
+  'hud.rage': "ЛЮТЬ",
+  'hud.rageReady': "ЛЮТЬ — {key}",
 };

@@ -30,7 +30,7 @@ export const TAP_SLOP = 12;
 /** Vertical drag that equals one wheel notch on a scrollable screen. */
 export const SCROLL_STEP = 42;
 
-export type TouchButtonId = 'dash' | 'pause' | 'stats';
+export type TouchButtonId = 'dash' | 'rage' | 'pause' | 'stats';
 
 /**
  * What a touch currently means.
@@ -100,8 +100,19 @@ export function touchLayout(width: number, height: number, leftHanded = false): 
     statsY += shift;
   }
 
+  // Rage sits beside dash, toward the middle and a little lower — the next thing
+  // the same thumb reaches for, without crowding the one it presses most.
+  const rageR = 28;
+  const rage: TouchButton = {
+    id: 'rage',
+    x: clamp(dash.x - dashR - 16 - rageR, rageR + margin, width - rageR - margin),
+    y: clamp(dash.y + 22, rageR + margin, height - rageR - margin),
+    r: rageR,
+  };
+
   const buttons: TouchButton[] = [
     dash,
+    rage,
     { id: 'pause', x, y: pauseY, r: smallR },
     { id: 'stats', x, y: statsY, r: smallR },
   ];

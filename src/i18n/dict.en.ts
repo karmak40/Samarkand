@@ -975,4 +975,9 @@ export const EN: Record<string, string> = {
   'results.double': "×2 souls — watch an ad (+{n})",
   'results.doubleWaiting': "Ad playing…",
   'results.doubled': "Doubled: +{n} souls banked",
+  'touch.rage': "RAGE",
+  'action.rage': "Rage",
+  'text.rage': "RAGE!",
+  'hud.rage': "RAGE",
+  'hud.rageReady': "RAGE — {key}",
 };

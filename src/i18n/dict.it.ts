@@ -975,4 +975,9 @@ export const IT: Record<string, string> = {
   'results.double': "×2 anime — guarda una pubblicità (+{n})",
   'results.doubleWaiting': "Pubblicità…",
   'results.doubled': "Raddoppiate: +{n} anime in banca",
+  'touch.rage': "FURIA",
+  'action.rage': "Furia",
+  'text.rage': "FURIA!",
+  'hud.rage': "FURIA",
+  'hud.rageReady': "FURIA — {key}",
 };

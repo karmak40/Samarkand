@@ -2232,6 +2232,7 @@ export class Game {
 
       if (!this.cinema.hideHud) drawHud(this.ui, {
         monster: this.monster,
+        rageKey: keyLabel(this.input.codesFor('rage')[0]),
         tracker: this.tracker,
         roomIndex: this.roomIndex,
         totalRooms: this.totalRunRooms,
@@ -2274,7 +2275,10 @@ export class Game {
         if (this.showBuildSheet) {
           drawBuildSheet(this.ui, this.monster, this.tracker, this.skillPool.takenList);
         }
-        if (!this.cinema.active) drawTouchControls(this.ui, this.input, this.meta.settings.touchControls, this.meta.settings.leftHanded);
+        if (!this.cinema.active) drawTouchControls(this.ui, this.input, this.meta.settings.touchControls, this.meta.settings.leftHanded, {
+          meter: this.monster.rageMeter,
+          active: this.monster.rageActive,
+        });
         break;
 
       case 'cards':

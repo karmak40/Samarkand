@@ -975,4 +975,9 @@ export const HR: Record<string, string> = {
   'results.double': "×2 duše — pogledaj oglas (+{n})",
   'results.doubleWaiting': "Oglas…",
   'results.doubled': "Udvostručeno: +{n} duša u riznici",
+  'touch.rage': "BIJES",
+  'action.rage': "Bijes",
+  'text.rage': "BIJES!",
+  'hud.rage': "BIJES",
+  'hud.rageReady': "BIJES — {key}",
 };

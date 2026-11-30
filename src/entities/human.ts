@@ -9,6 +9,7 @@ import {
   KHAGAN_ABILITIES,
   MARTYR_ABILITIES,
   PYROMANCER_ABILITIES,
+  RAGE_TUNING,
   WARLORD_ABILITIES,
 } from '../balance';
 import { type DamagePacket, type DamageResult, type Defenses, type DamageType } from '../combat/damage';
@@ -273,6 +274,7 @@ export class Human extends Combatant {
     const a = this.archetype;
 
     world.tracker.recordKill(a.id, a.name, ctx.sourceLabel, ctx.overkill);
+    world.monster.gainRage(a.role === 'boss' ? RAGE_TUNING.perBossKill : RAGE_TUNING.perKill);
     world.sound.kill(this, Math.min(1, this.maxHp / 400));
 
     world.particles.emit({

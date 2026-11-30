@@ -104,6 +104,7 @@ export class RunStats {
   buildingsDestroyed = 0;
   distanceTravelled = 0;
   dashesUsed = 0;
+  ragesUsed = 0;
 
   // --- kills ----------------------------------------------------------------
   totalKills = 0;

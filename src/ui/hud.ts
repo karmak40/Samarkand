@@ -1,3 +1,4 @@
+import { RAGE_TUNING } from '../balance';
 import { DAMAGE_INFO } from '../combat/damage';
 import { STATUS_DEFS } from '../combat/status';
 import { clamp, TAU } from '../core/math';
@@ -10,6 +11,8 @@ import { formatNumber, formatTime, PALETTE, rect, type Ui } from './widgets';
 
 export interface HudState {
   monster: Monster;
+  /** Label of the key bound to Rage, for the meter's "ready" hint. */
+  rageKey?: string;
   tracker: RunStats;
   roomIndex: number;
   totalRooms: number;
@@ -66,6 +69,7 @@ export function drawHud(ui: Ui, state: HudState): void {
   }
 
   drawDash(ui, monster, state.touchActive);
+  if (!state.touchActive) drawRage(ui, monster, state.rageKey ?? 'Q');
   drawBoons(ui, state);
   drawBuild(ui, state);
   if (state.bossName) drawBossBar(ui, state);
@@ -596,6 +600,38 @@ function drawResources(ui: Ui, state: HudState): void {
       baseline: 'middle',
       bold: true,
     });
+  });
+}
+
+/**
+ * The Rage meter, above the dash pips — on a keyboard only: on glass the RAGE
+ * button carries the same meter as its ring, right where the thumb looks for it.
+ */
+function drawRage(ui: Ui, monster: Monster, key: string): void {
+  const x = 22;
+  const y = ui.height - 66;
+  const w = 118;
+  const active = monster.rageActive > 0;
+  const ready = monster.rageReady;
+  const fill = active ? monster.rageActive / RAGE_TUNING.seconds : monster.rageMeter;
+  const ctx = ui.ctx;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(20,16,18,0.8)';
+  ctx.fillRect(x, y, w, 7);
+  ctx.fillStyle = active ? '#ff5a3a' : ready ? `rgba(255,90,58,${0.7 + 0.3 * Math.sin(performance.now() / 120)})` : 'rgba(200,70,50,0.75)';
+  ctx.fillRect(x, y, w * fill, 7);
+  ctx.strokeStyle = ready ? '#ff8a6a' : 'rgba(150,110,100,0.45)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, 6);
+  ctx.restore();
+
+  ui.text(ready ? t('hud.rageReady', { key }) : t('hud.rage'), x, y - 9, {
+    size: 10,
+    color: ready || active ? '#ff8a6a' : PALETTE.dim,
+    baseline: 'middle',
+    bold: ready,
+    letterSpacing: 1,
   });
 }
 
