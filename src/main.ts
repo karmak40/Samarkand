@@ -12,6 +12,7 @@ import { restoreDurable } from './core/durable';
 import { Game } from './game';
 import { reloadLocale } from './i18n';
 import { MetaProgress } from './progression/meta';
+import { showStudioSplash, splashWanted } from './ui/studio-splash';
 
 /**
  * Route the Android hardware/gesture back button through the same door as ESC.
@@ -111,6 +112,13 @@ async function boot(): Promise<void> {
   // the WebView's storage (native builds only, see core/durable.ts).
   const restored = await restoreDurable();
   if (restored.includes('samarkand.locale')) reloadLocale();
+
+  // The studio splash goes up first and the game boots underneath it, so the
+  // splash covers the load rather than adding to it. Not awaited.
+  if (splashWanted(window.location.search, navigator.webdriver === true)) {
+    const profile = new MetaProgress();
+    void showStudioSplash(profile.muted ? 0 : profile.volume);
+  }
 
   const [ads, analytics] = await Promise.all([resolveAdService(), resolveAnalytics()]);
   const game = new Game(canvas, ads, analytics);
