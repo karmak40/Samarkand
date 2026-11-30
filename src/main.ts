@@ -8,7 +8,9 @@ import {
   NoAnalytics,
   RecordingAnalytics,
 } from './core/analytics';
+import { restoreDurable } from './core/durable';
 import { Game } from './game';
+import { reloadLocale } from './i18n';
 import { MetaProgress } from './progression/meta';
 
 /**
@@ -104,6 +106,11 @@ async function boot(): Promise<void> {
   if (!(canvas instanceof HTMLCanvasElement)) {
     throw new Error('Canvas #stage not found');
   }
+
+  // Before anything reads the profile: put back what the OS may have evicted from
+  // the WebView's storage (native builds only, see core/durable.ts).
+  const restored = await restoreDurable();
+  if (restored.includes('samarkand.locale')) reloadLocale();
 
   const [ads, analytics] = await Promise.all([resolveAdService(), resolveAnalytics()]);
   const game = new Game(canvas, ads, analytics);

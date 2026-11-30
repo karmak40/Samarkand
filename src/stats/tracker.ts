@@ -304,6 +304,63 @@ export class RunStats {
 
   // ---- derived -------------------------------------------------------------
 
+  // ---- suspend / resume ----------------------------------------------------
+
+  /**
+   * Everything this tracker holds, as JSON-safe data, for a suspended run
+   * (`progression/suspend.ts`). Generic over the fields on purpose: a counter added
+   * later is carried along without anyone remembering to list it here.
+   */
+  serialize(): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(this)) {
+      if (value instanceof Map) out[key] = { $map: [...(value as Map<unknown, unknown>).entries()] };
+      else if (value instanceof Set) out[key] = { $set: [...(value as Set<unknown>)] };
+      else out[key] = value;
+    }
+    return out;
+  }
+
+  /**
+   * Overwrite this tracker with `serialize()`'s output.
+   *
+   * Each stored field is taken only if it has the shape the fresh tracker's own field
+   * has — a number for a number, an array for an array — so an edited or outdated
+   * snapshot can leave a counter at zero but never put a string where a sum goes.
+   */
+  restoreFrom(data: unknown): void {
+    if (!data || typeof data !== 'object') return;
+    const target = this as unknown as Record<string, unknown>;
+    for (const [key, stored] of Object.entries(data as Record<string, unknown>)) {
+      if (!(key in target)) continue;
+      const current = target[key];
+      if (current instanceof Map) {
+        const entries = (stored as { $map?: unknown } | null)?.$map;
+        if (!Array.isArray(entries)) continue;
+        current.clear();
+        for (const entry of entries) {
+          if (Array.isArray(entry) && entry.length === 2) current.set(entry[0], entry[1]);
+        }
+      } else if (current instanceof Set) {
+        const items = (stored as { $set?: unknown } | null)?.$set;
+        if (!Array.isArray(items)) continue;
+        current.clear();
+        for (const item of items) current.add(item);
+      } else if (Array.isArray(current)) {
+        if (!Array.isArray(stored)) continue;
+        current.length = 0;
+        current.push(...(stored as unknown[]));
+      } else if (current !== null && typeof current === 'object') {
+        if (!stored || typeof stored !== 'object') continue;
+        for (const [k, v] of Object.entries(stored as Record<string, unknown>)) {
+          if (typeof (current as Record<string, unknown>)[k] === typeof v) (current as Record<string, unknown>)[k] = v;
+        }
+      } else if (typeof current === typeof stored) {
+        target[key] = stored;
+      }
+    }
+  }
+
   get killList(): KillRecord[] {
     return [...this.killsById.values()].sort((a, b) => b.count - a.count);
   }

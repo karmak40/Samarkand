@@ -1,3 +1,5 @@
+import { mirrorDurable } from '../core/durable';
+
 export type Locale = 'en' | 'de' | 'ru' | 'uk' | 'fr' | 'it' | 'hr';
 
 export const LOCALES: readonly Locale[] = ['en', 'de', 'ru', 'uk', 'fr', 'it', 'hr'];
@@ -68,6 +70,15 @@ function syncDocumentLanguage(locale: Locale): void {
 
 syncDocumentLanguage(current);
 
+/**
+ * Read the saved language again — for boot, after `restoreDurable` has put back a
+ * store the OS evicted, since this module read it once already when it loaded.
+ */
+export function reloadLocale(): void {
+  current = loadLocale();
+  syncDocumentLanguage(current);
+}
+
 export function getLocale(): Locale {
   return current;
 }
@@ -77,6 +88,7 @@ export function setLocale(locale: Locale): void {
   syncDocumentLanguage(locale);
   try {
     localStorage.setItem(STORAGE_KEY, locale);
+    mirrorDurable(STORAGE_KEY, locale);
   } catch {
     // The switch still applies for the rest of the session even if it can't persist.
   }

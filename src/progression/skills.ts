@@ -101,6 +101,15 @@ export class SkillPool {
     private readonly gate: ContentGate = OPEN_GATE,
   ) {}
 
+  /** The draw generator's position, for a suspended run to resume the same draws. */
+  get rngState(): number {
+    return this.rng.getState();
+  }
+
+  set rngState(state: number) {
+    this.rng.setState(state);
+  }
+
   takenCount(id: string): number {
     return this.taken.get(id) ?? 0;
   }

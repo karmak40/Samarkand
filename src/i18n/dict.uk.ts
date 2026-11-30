@@ -841,6 +841,8 @@ export const UK: Record<string, string> = {
   // ---- starting bodies -------------------------------------------------------
   'menu.huntAs': 'тіло: {name}',
   'menu.huntResume': '{name} · продовження: {biome}, кімната {room}',
+  'menu.continue': 'ПРОДОВЖИТИ',
+  'menu.continueSub': 'перерване полювання: {biome}, кімната {room}',
   'menu.biome.1': 'Села',
   'menu.biome.2': 'Військовий табір',
   'menu.biome.3': 'Собор',
@@ -960,5 +962,7 @@ export const UK: Record<string, string> = {
   'tutorial.boss.body': 'Коло на землі — сюди зараз ударить. Вийди з нього',
   'settings.tips': 'Підказки',
   'settings.tips.hint': 'Навчання й поради в бою. Якщо ввімкнути знову — покажуться з початку.',
+  'settings.haptics': 'Вібрація',
+  'settings.haptics.hint': 'Відгук у руці: удари по монстру, ривок, загибель боса.',
   'key.space': 'ПРОБІЛ',
 };

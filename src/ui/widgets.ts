@@ -143,7 +143,7 @@ export class Ui {
 
   text(value: string, x: number, y: number, options: TextOptions = {}): number {
     const {
-      size = 15,
+      size: requestedSize = 15,
       color = PALETTE.ink,
       align = 'left',
       baseline = 'alphabetic',
@@ -155,6 +155,7 @@ export class Ui {
       alpha = 1,
     } = options;
 
+    const size = this.floorSize(requestedSize);
     const ctx = this.ctx;
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -275,7 +276,8 @@ export class Ui {
     maxWidth: number,
     options: TextOptions & { lineHeight?: number } = {},
   ): number {
-    const { size = 14, lineHeight = (options.size ?? 14) * 1.4 } = options;
+    const size = this.floorSize(options.size ?? 14);
+    const lineHeight = options.lineHeight ?? size * 1.4;
     const ctx = this.ctx;
     ctx.save();
     ctx.font = `${options.bold ? 'bold ' : ''}${size}px ${FONT}`;
@@ -409,6 +411,23 @@ export class Ui {
    * clipped from the pointer too, or a click on the header would land on it.
    */
   hitClip: Rect | null = null;
+
+  /**
+   * Smallest font size any text is drawn at, in CSS px. Zero means no floor.
+   *
+   * Set on touch screens (see `Game.drawFrame`): a desktop monitor read from half a
+   * metre away is happy with 9px footnotes, a phone held at arm's length is not, and
+   * `fittedText` used to shrink a button's subtitle to half its size to fit — on a
+   * 375px screen that meant 5px numbers. Text the floor makes too wide for its
+   * `maxWidth` is squeezed horizontally by the canvas instead, which stays readable
+   * long after a smaller font has stopped being so.
+   */
+  minTextSize = 0;
+
+  /** A requested font size, after the floor. */
+  private floorSize(size: number): number {
+    return Math.max(size, this.minTextSize);
+  }
 
   isHovered(rect: Rect): boolean {
     if (this.hitClip && !rectContains(this.hitClip, this.mouseX, this.mouseY)) return false;

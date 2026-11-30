@@ -841,6 +841,8 @@ export const HR: Record<string, string> = {
   // ---- starting bodies -------------------------------------------------------
   'menu.huntAs': 'tijelo: {name}',
   'menu.huntResume': '{name} · nastavak: {biome}, soba {room}',
+  'menu.continue': 'NASTAVI',
+  'menu.continueSub': 'prekinuti lov: {biome}, soba {room}',
   'menu.biome.1': 'Sela',
   'menu.biome.2': 'Ratni logor',
   'menu.biome.3': 'Katedrala',
@@ -960,5 +962,7 @@ export const HR: Record<string, string> = {
   'tutorial.boss.body': 'Krug na tlu — ovdje će sad udariti. Izađi iz njega',
   'settings.tips': 'Savjeti',
   'settings.tips.hint': 'Vodič i savjeti u borbi. Ponovno uključivanje kreće ispočetka.',
+  'settings.haptics': 'Vibracija',
+  'settings.haptics.hint': 'Osjet u ruci: primljeni udarci, trzaji, pad poglavara.',
   'key.space': 'RAZMAK',
 };

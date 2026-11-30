@@ -7,7 +7,7 @@ import { IT } from './dict.it';
 import { HR } from './dict.hr';
 import { getLocale, type Locale } from './locale';
 
-export { getLocale, setLocale, LOCALES, type Locale } from './locale';
+export { getLocale, reloadLocale, setLocale, LOCALES, type Locale } from './locale';
 export { roomNamePrefixes, roomNameRoots, roomNameBossSuffix } from './roomNames';
 
 const DICTS: Record<Locale, Record<string, string>> = { en: EN, de: DE, ru: RU, uk: UK, fr: FR, it: IT, hr: HR };

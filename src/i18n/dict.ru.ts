@@ -841,6 +841,8 @@ export const RU: Record<string, string> = {
   // ---- starting bodies -------------------------------------------------------
   'menu.huntAs': 'тело: {name}',
   'menu.huntResume': '{name} · продолжение: {biome}, комната {room}',
+  'menu.continue': 'ПРОДОЛЖИТЬ',
+  'menu.continueSub': 'прерванная охота: {biome}, комната {room}',
   'menu.biome.1': 'Деревни',
   'menu.biome.2': 'Военный лагерь',
   'menu.biome.3': 'Собор',
@@ -960,5 +962,7 @@ export const RU: Record<string, string> = {
   'tutorial.boss.body': 'Круг на земле — сюда сейчас ударит. Выйди из него',
   'settings.tips': 'Подсказки',
   'settings.tips.hint': 'Обучение и советы в бою. Если включить снова — покажутся с начала.',
+  'settings.haptics': 'Вибрация',
+  'settings.haptics.hint': 'Отклик в руке: удары по монстру, рывок, гибель босса.',
   'key.space': 'ПРОБЕЛ',
 };

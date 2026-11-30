@@ -12,6 +12,7 @@ import {
 import { type AdResult, type AdService, SimulatedAdService } from './core/ads';
 import { type AnalyticsService, biomeTag, NoAnalytics, RecordingAnalytics, roomTag } from './core/analytics';
 import { Camera } from './core/camera';
+import { haptic, setHapticsEnabled } from './core/haptics';
 import { Input } from './core/input';
 import { clamp, TAU, type Vec2 } from './core/math';
 import { RNG } from './core/rng';
@@ -21,7 +22,7 @@ import { Monster } from './entities/monster';
 import { t } from './i18n';
 import { type AchievementDef } from './progression/achievements';
 import { getBoon } from './progression/boons';
-import { dailySeed } from './progression/daily';
+import { dailyKey, dailySeed } from './progression/daily';
  import { ascensionEffects, type AscensionEffects } from './progression/ascension';
 import { applyCurse, curseName, getCurse, rollCurses } from './progression/curses';
 import { type BehaviorFlag } from './progression/stats';
@@ -30,6 +31,8 @@ import { type CheckpointBuild, MetaProgress } from './progression/meta';
 import { EFFECTS_SCALE, SHAKE_SCALE } from './progression/settings';
 import { type UnlockCategory } from './progression/gate';
 import { getCard, type SkillCard, SkillPool } from './progression/skills';
+import { getSpecies, type Species } from './progression/species';
+import { clearSuspendedRun, loadSuspendedRun, saveSuspendedRun, type SuspendedRun } from './progression/suspend';
 import { type FixedViewport, Renderer } from './render/renderer';
 import { RunStats } from './stats/tracker';
 import { drawHud } from './ui/hud';
@@ -248,6 +251,20 @@ export class Game {
    * carries the war-camp's continuation offset for the *whole run's* numbering.
    */
   private biomeStartDepth = 0;
+  /** `runRng`'s state as the current biome was generated — see `SuspendedRun`. */
+  private biomeRngState = 0;
+
+  // --- suspended run ----------------------------------------------------------
+  /**
+   * The campaign run the OS may have killed us in the middle of, read once at boot
+   * and kept current as it is rewritten — the title screen offers it instead of a
+   * new hunt. See `progression/suspend.ts`.
+   */
+  private suspended: SuspendedRun | null = loadSuspendedRun();
+  /** Whether this visit to the map has already been written down. */
+  private suspendWrittenOnMap = false;
+  /** Max health bought at the market this run, replayed on resume. */
+  private marketMaxHp: number[] = [];
 
   // --- horde mode -------------------------------------------------------------
   /** Non-null exactly while a Horde run is active; also the level being attempted. */
@@ -410,6 +427,9 @@ export class Game {
   private applySettings(): void {
     const settings = this.meta.settings;
     this.camera.shakeScale = SHAKE_SCALE[settings.shake];
+    // A phone is read at arm's length: nothing smaller than this, see `Ui.minTextSize`.
+    this.ui.minTextSize = this.touchActive() ? 11 : 0;
+    setHapticsEnabled(settings.haptics && !this.cinema.active);
     // Takes shot for a promo video aren't play — reels mode never reports.
     this.analytics.setEnabled(settings.analytics && !this.cinema.active);
 
@@ -467,7 +487,7 @@ export class Game {
    * transient run state. What differs between the two starts *after* this —
    * `beginRun` goes on to pick a biome/map, `beginHordeRun` a single arena.
    */
-  private resetRunState(seed: number, daily: boolean): void {
+  private resetRunState(seed: number, daily: boolean, species: Species = this.meta.species): void {
     this.ads.notifyGameplayStart();
     this.isDailyRun = daily;
     this.earnedTrials = [];
@@ -476,12 +496,14 @@ export class Game {
     this.skillPool = new SkillPool(this.runRng.fork(), this.meta);
 
     this.world = new World(this.runRng.fork(), this.tracker, this.camera, this.sound);
-    this.monster = new Monster(0, 0, this.meta.species);
+    this.monster = new Monster(0, 0, species);
     this.monster.syncMaxHp(true);
     this.monster.hp = this.monster.maxHp;
     this.world.monster = this.monster;
     this.world.contentGate = this.meta;
     this.soulsAtRunStart = 0;
+    this.marketMaxHp = [];
+    this.suspendWrittenOnMap = false;
 
     this.installWorldHooks();
 
@@ -623,6 +645,7 @@ export class Game {
     this.difficultyBase = difficultyBase;
     this.totalRunRooms = totalRunRooms;
     this.biomeStartDepth = startDepth;
+    this.biomeRngState = this.runRng.getState();
     this.runMap = generateRunMap(BIOME_ROOMS - startDepth, this.runRng.fork());
 
     const planRng = this.runRng.fork();
@@ -688,6 +711,10 @@ export class Game {
   private enterNode(nodeId: number): void {
     const node = this.runMap.nodes[nodeId];
     if (!node) return;
+
+    // Written before anything about the fight exists, so a resume rebuilds it from
+    // the same generators: the same arena, not a reroll of it.
+    if (isArenaNode(node.kind)) this.suspendRun(nodeId);
 
     this.currentNodeId = nodeId;
     this.visitedNodes.add(nodeId);
@@ -762,6 +789,133 @@ export class Game {
       return;
     }
     this.state = 'map';
+  }
+
+  /**
+   * Write the run down so a killed process can pick it up again — see
+   * `progression/suspend.ts`. `pendingNodeId` names a fight being entered.
+   */
+  private suspendRun(pendingNodeId: number | null): void {
+    // The Horde has no "between" to resume from, and a promo take is not a run.
+    if (this.hordeLevel !== null || this.cinema.active || this.monster.hp <= 0) return;
+    const run: SuspendedRun = {
+      version: 1,
+      seed: this.runRng.seed,
+      daily: this.isDailyRun,
+      dailyKey: dailyKey(),
+      ascension: this.ascension.level,
+      speciesId: this.monster.species.id,
+      biome: this.biome,
+      difficultyBase: this.difficultyBase,
+      totalRunRooms: this.totalRunRooms,
+      biomeStartDepth: this.biomeStartDepth,
+      biomeRngState: this.biomeRngState,
+      runRngState: this.runRng.getState(),
+      skillRngState: this.skillPool.rngState,
+      worldRngState: this.world.rng.getState(),
+      visitedNodes: [...this.visitedNodes],
+      currentNodeId: this.currentNodeId,
+      pendingNodeId,
+      room: this.suspendedRoomNumber(pendingNodeId),
+      build: this.snapshotBuild(),
+      hp: this.monster.hp,
+      soulsThisRun: this.monster.soulsThisRun,
+      marketMaxHp: [...this.marketMaxHp],
+      boonsTaken: this.monster.boonsTaken,
+      reviveAdUsed: this.reviveAdUsed,
+      tracker: this.tracker.serialize(),
+      savedAt: Date.now(),
+    };
+    saveSuspendedRun(run);
+    this.suspended = run;
+  }
+
+  /**
+   * The room within the biome a snapshot stands before, counted the way the
+   * checkpoint line on the menu counts it: the fight being entered, or else the
+   * layer after the stop just left.
+   */
+  private suspendedRoomNumber(pendingNodeId: number | null): number {
+    const nodes = this.runMap.nodes;
+    const pending = pendingNodeId !== null ? nodes[pendingNodeId] : undefined;
+    const here = this.currentNodeId !== null ? nodes[this.currentNodeId] : undefined;
+    const depth = pending ? pending.depth : here ? here.depth + 1 : 0;
+    return this.biomeStartDepth + depth + 1;
+  }
+
+  /** Whether the title screen has a run to offer back, and where it stands. */
+  get resumableRun(): { biome: 1 | 2 | 3; room: number } | null {
+    const run = this.suspended;
+    if (!run) return null;
+    // A daily belongs to its day: tomorrow it would be scored against the wrong board.
+    if (run.daily && run.dailyKey !== dailyKey()) return null;
+    return { biome: run.biome, room: run.room };
+  }
+
+  /**
+   * Pick a suspended run back up.
+   *
+   * Replays the run the way it was built: same seed, so the same forks for the card
+   * pool and the world; the current biome regenerated from the generator state it was
+   * first generated from, so the same map and arenas; then every generator moved to
+   * where it stood, the build replayed, and the stops already taken crossed off.
+   * Returns false (and forgets the snapshot) if it doesn't fit this build any more.
+   */
+  private resumeRun(): boolean {
+    const run = this.suspended;
+    const species = run ? getSpecies(run.speciesId) : undefined;
+    if (!run || !species || !this.resumableRun) {
+      this.forgetSuspendedRun();
+      return false;
+    }
+
+    this.resetRunState(run.seed, run.daily, species);
+    this.hordeLevel = null;
+    if (!run.daily) this.applyAscension(run.ascension);
+
+    this.runRng.setState(run.biomeRngState);
+    this.generateBiome(run.biome, run.difficultyBase, run.totalRunRooms, run.biomeStartDepth);
+    const ids = run.pendingNodeId === null ? run.visitedNodes : [...run.visitedNodes, run.pendingNodeId];
+    if (ids.some((id) => !this.runMap.nodes[id])) {
+      // A map without the stops the snapshot names was generated by other code
+      // than the one that wrote it.
+      this.forgetSuspendedRun();
+      return false;
+    }
+    this.runRng.setState(run.runRngState);
+    this.skillPool.rngState = run.skillRngState;
+    this.world.rng.setState(run.worldRngState);
+
+    this.applyCheckpointBuild(run.build);
+    for (const amount of run.marketMaxHp) {
+      this.monster.stats.addModifier({ key: 'maxHp', flat: amount, source: t('offer.maxHp.name') });
+    }
+    this.marketMaxHp = [...run.marketMaxHp];
+    this.monster.syncMaxHp(true);
+    this.monster.hp = Math.min(this.monster.maxHp, run.hp);
+    this.monster.soulsThisRun = run.soulsThisRun;
+    this.monster.boonsTaken = run.boonsTaken;
+    this.reviveAdUsed = run.reviveAdUsed;
+
+    // After the build: replaying the cards wrote them into the tracker a second time.
+    this.tracker.restoreFrom(run.tracker);
+    this.tracker.ascension = this.ascension.level;
+
+    for (const id of run.visitedNodes) this.visitedNodes.add(id);
+    this.currentNodeId = run.currentNodeId;
+    const here = run.currentNodeId !== null ? this.runMap.nodes[run.currentNodeId] : undefined;
+    if (here) this.roomIndex = this.difficultyBase + here.depth;
+
+    this.analytics.design(['run', 'resume', this.runMode]);
+    this.state = 'map';
+    if (run.pendingNodeId !== null) this.enterNode(run.pendingNodeId);
+    return true;
+  }
+
+  private forgetSuspendedRun(): void {
+    clearSuspendedRun();
+    this.suspended = null;
+    this.state = 'menu';
   }
 
   /** What `recordCheckpoint` freezes the character as, for `applyCheckpointBuild` to replay. */
@@ -857,6 +1011,7 @@ export class Game {
   private beginBossKill(boss: Human): void {
     const world = this.world;
     this.bossKillElapsed = 0;
+    haptic('heavy');
     this.bossKillName = boss.archetype.name;
     this.bossKillColor = boss.archetype.accent;
 
@@ -1204,6 +1359,7 @@ export class Game {
           source: t('offer.maxHp.name'),
         });
         this.monster.syncMaxHp(true);
+        this.marketMaxHp.push(offer.amount);
         break;
 
       case 'cure': {
@@ -1296,6 +1452,12 @@ export class Game {
 
   private finishRun(): void {
     this.ads.notifyGameplayStop();
+    // Scored, so nothing is left to resume. A Horde run never wrote a snapshot, and
+    // must not wipe the campaign run that may be waiting behind it.
+    if (this.hordeLevel === null) {
+      clearSuspendedRun();
+      this.suspended = null;
+    }
     // The ladder's reward is paid on what the run banks, so a rung's leaner
     // harvest still bites inside the run, where souls are also experience.
     const earned = Math.floor(this.monster.soulsThisRun * this.ascension.soulReward);
@@ -1469,6 +1631,15 @@ export class Game {
   }
 
   private update(delta: number): void {
+    if (this.state === 'map') {
+      if (!this.suspendWrittenOnMap) {
+        this.suspendWrittenOnMap = true;
+        this.suspendRun(null);
+      }
+    } else if (this.state !== 'pause' && this.state !== 'settings') {
+      this.suspendWrittenOnMap = false;
+    }
+
     switch (this.state) {
       case 'menu':
       case 'lifetime':
@@ -1611,6 +1782,8 @@ export class Game {
     if (this.monster.hp < this.lastHp) {
       const share = (this.lastHp - this.monster.hp) / this.monster.maxHp;
       this.hurtFlash = Math.min(1, this.hurtFlash + share * 3);
+      // Chip damage from a regen tick or a DoT is not a hit worth feeling.
+      if (share >= 0.02) haptic('hurt');
       this.heat = Math.min(1, this.heat + share * 2.5);
     }
     this.lastHp = this.monster.hp;
@@ -1913,8 +2086,9 @@ export class Game {
       this.audio.setMuted(this.meta.muted);
       this.ambience.quiet();
 
-      const action = drawMainMenu(this.ui, this.meta, this.menuTime, this.touchActive());
+      const action = drawMainMenu(this.ui, this.meta, this.menuTime, this.touchActive(), this.resumableRun);
       if (action === 'start') this.beginRun();
+      if (action === 'resume') this.resumeRun();
       if (action === 'daily') this.beginRun(dailySeed(), true);
       if (action === 'horde') this.state = 'hordeMenu';
       if (action === 'ascension') {

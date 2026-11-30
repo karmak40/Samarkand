@@ -87,6 +87,15 @@ export class RNG {
     return mean + (u - 0.5) * 2 * spread;
   }
 
+  /** Where the sequence stands — with `setState`, enough to resume it exactly. */
+  getState(): number {
+    return this.state;
+  }
+
+  setState(state: number): void {
+    this.state = state >>> 0;
+  }
+
   /** Fork a child generator — lets subsystems draw numbers without disturbing each other. */
   fork(): RNG {
     return new RNG((this.next() * 0xffffffff) >>> 0);

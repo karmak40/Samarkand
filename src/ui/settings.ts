@@ -1,3 +1,4 @@
+import { haptic, hapticsSupported, setHapticsEnabled } from '../core/haptics';
 import { type ActionName, type Input, REBINDABLE } from '../core/input';
 import { clamp, type Rect } from '../core/math';
 import { getLocale, LOCALE_LABELS, LOCALE_NAMES, LOCALES, setLocale, t } from '../i18n';
@@ -162,6 +163,24 @@ export function drawSettings(
       commit();
     },
   });
+
+  // Only offered where something can vibrate: on a desktop it would be a switch
+  // that visibly does nothing.
+  if (hapticsSupported()) {
+    y = choiceRow<boolean>(ui, x, y, panelW, {
+      label: t('settings.haptics'),
+      hint: t('settings.haptics.hint'),
+      options: [true, false],
+      current: settings.haptics,
+      labelOf: (value) => t(value ? 'common.on' : 'common.off'),
+      onPick: (value) => {
+        settings.haptics = value;
+        setHapticsEnabled(value);
+        if (value) haptic('success');
+        commit();
+      },
+    });
+  }
 
   y = choiceRow<boolean>(ui, x, y, panelW, {
     label: t('settings.frameCost'),

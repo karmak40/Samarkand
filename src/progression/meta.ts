@@ -1,5 +1,6 @@
 import { HORDE_LEVELS } from '../balance';
 import { DAMAGE_TYPES, type DamageType } from '../combat/damage';
+import { mirrorDurable } from '../core/durable';
 import { type RunStats } from '../stats/tracker';
 import {
   ACHIEVEMENT_COUNT,
@@ -133,7 +134,7 @@ export interface CheckpointBuild {
 }
 
 /** A save is editable text — rebuilt field by field rather than trusted wholesale. */
-function sanitizeCheckpointBuild(raw: unknown): CheckpointBuild | null {
+export function sanitizeCheckpointBuild(raw: unknown): CheckpointBuild | null {
   if (!raw || typeof raw !== 'object') return null;
   const data = raw as Partial<CheckpointBuild>;
   if (typeof data.level !== 'number' || data.level < 1) return null;
@@ -744,7 +745,9 @@ export class MetaProgress implements ContentGate {
       updatedAt: Date.now(),
     };
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+      const json = JSON.stringify(data);
+      localStorage.setItem(SAVE_KEY, json);
+      mirrorDurable(SAVE_KEY, json);
     } catch {
       // Private browsing or a full quota — the run still works, it just won't persist.
     }
@@ -907,6 +910,7 @@ export class MetaProgress implements ContentGate {
     this.isNewProfile = true;
     try {
       localStorage.removeItem(SAVE_KEY);
+      mirrorDurable(SAVE_KEY, null);
     } catch {
       // Nothing we can do; the in-memory reset already happened.
     }

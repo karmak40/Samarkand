@@ -24,6 +24,7 @@ import {
   type PlayerDamageType,
 } from '../combat/damage';
 import { type StatusApplication } from '../combat/status';
+import { haptic } from '../core/haptics';
 import { type Input } from '../core/input';
 import { clamp, damp, TAU } from '../core/math';
 import { t } from '../i18n';
@@ -412,6 +413,7 @@ export class Monster extends Combatant {
     if (levelled > 0) {
       world.texts.add(this.x, this.y - this.radius - 30, t('text.levelUp', { n: this.level }), '#ffe28a', 20, 1);
       world.sound.levelUp();
+      haptic('success');
       world.particles.ring(this.x, this.y, '#ffe28a', 90, 0.6);
       world.camera.shake(3);
     }
@@ -565,6 +567,7 @@ export class Monster extends Combatant {
     world.camera.shake(20);
     world.camera.freeze(0.35);
     world.sound.death();
+    haptic('heavy');
     world.particles.emit({
       count: 70,
       x: this.x,
@@ -836,6 +839,7 @@ export class Monster extends Combatant {
     world.tracker.dashesUsed++;
     world.camera.shake(2);
     world.sound.dash(this);
+    haptic('light');
     world.particles.emit({
       count: 14,
       x: this.x,

@@ -1212,6 +1212,7 @@ function drawResultsRun(
 export type MenuAction =
   | 'none'
   | 'start'
+  | 'resume'
   | 'daily'
   | 'horde'
   | 'ascension'
@@ -1224,7 +1225,13 @@ export type MenuAction =
   | 'reset';
 
 /** Title screen and soul shop. */
-export function drawMainMenu(ui: Ui, meta: MetaProgress, time: number, touchActive: boolean): MenuAction {
+export function drawMainMenu(
+  ui: Ui,
+  meta: MetaProgress,
+  time: number,
+  touchActive: boolean,
+  resumable: { biome: 1 | 2 | 3; room: number } | null = null,
+): MenuAction {
   const ctx = ui.ctx;
 
   // Background: slow drifting embers over a dark field. Filled edge to edge of the
@@ -1270,7 +1277,20 @@ export function drawMainMenu(ui: Ui, meta: MetaProgress, time: number, touchActi
         room: meta.checkpointDepth + 1,
       })
     : t('menu.huntAs', { name: meta.species.name });
-  if (
+  // A run the app was taken away from mid-climb owns the hunt button until it is
+  // finished: starting over from here would silently throw away its souls. To end it
+  // on purpose, continue and leave from the pause screen — that scores it.
+  if (resumable) {
+    if (
+      ui.button(rect(bx, by, buttonW, 52), t('menu.continue'), {
+        accent: PALETTE.blood,
+        size: 18,
+        sub: t('menu.continueSub', { biome: t(`menu.biome.${resumable.biome}`), room: resumable.room }),
+      })
+    ) {
+      action = 'resume';
+    }
+  } else if (
     ui.button(rect(bx, by, buttonW, 52), t('menu.hunt'), {
       accent: PALETTE.blood,
       size: 18,

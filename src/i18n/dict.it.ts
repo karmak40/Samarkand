@@ -841,6 +841,8 @@ export const IT: Record<string, string> = {
   // ---- starting bodies -------------------------------------------------------
   'menu.huntAs': 'corpo: {name}',
   'menu.huntResume': '{name} · ripresa: {biome}, stanza {room}',
+  'menu.continue': 'CONTINUA',
+  'menu.continueSub': 'caccia interrotta: {biome}, stanza {room}',
   'menu.biome.1': 'Villaggi',
   'menu.biome.2': 'Campo di guerra',
   'menu.biome.3': 'Cattedrale',
@@ -960,5 +962,7 @@ export const IT: Record<string, string> = {
   'tutorial.boss.body': 'Un cerchio a terra — lì sta per colpire. Esci',
   'settings.tips': 'Suggerimenti',
   'settings.tips.hint': 'Tutorial e consigli in battaglia. Riattivarli ricomincia da capo.',
+  'settings.haptics': 'Vibrazione',
+  'settings.haptics.hint': 'Nella mano: colpi subiti, scatti, la caduta di un boss.',
   'key.space': 'SPAZIO',
 };

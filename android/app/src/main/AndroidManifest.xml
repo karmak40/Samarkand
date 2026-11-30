@@ -14,12 +14,17 @@
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="@string/admob_app_id" />
 
+        <!-- Portrait on phones: the HUD, the touch stick and every card screen are laid
+             out for a tall narrow frame, and a rotation mid-fight re-flows all of it.
+             From targetSdk 36 Android ignores this on large screens (tablets, foldables),
+             which is what we want there anyway. -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
+            android:screenOrientation="portrait"
             android:exported="true">
 
             <intent-filter>

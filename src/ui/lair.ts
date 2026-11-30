@@ -170,7 +170,13 @@ export function drawLair(
   // margins without forcing that floor past the viewport — below it the grid used to
   // hold the column count anyway and spill both columns off the sides.
   const columns = ui.width < 620 ? 1 : 2;
-  const cellW = Math.max(220, Math.min(430, (ui.width - 160) / columns - 16));
+  // One column takes the screen's width (less the gutters and the scroll bar) rather
+  // than the desktop's 160px of margins: on a 375px phone that margin squeezed the
+  // cell to its 220px floor, and descriptions wrapped right out of the bottom of it.
+  const cellW =
+    columns === 1
+      ? Math.max(200, Math.min(430, ui.width - 56))
+      : Math.max(220, Math.min(430, (ui.width - 160) / columns - 16));
   const cellH = bodies ? 140 : 82;
   const gap = 14;
   const gridW = columns * cellW + (columns - 1) * gap;
@@ -432,11 +438,14 @@ function drawUnlockCell(
 
   const dim = !owned && !affordable;
 
-  ui.text(info.name, bounds.x + 14, bounds.y + 22, {
+  // Kept clear of the price on the right, which a long name used to run into.
+  ui.fittedText(info.name, bounds.x + 14, bounds.y + 22, {
     size: 15,
     color: dim ? PALETTE.dim : info.accent,
     baseline: 'middle',
     bold: true,
+    maxWidth: bounds.w - 90,
+    minScale: 0.75,
   });
 
   ui.paragraph(info.description, bounds.x + 14, bounds.y + 44, bounds.w - 110, {
