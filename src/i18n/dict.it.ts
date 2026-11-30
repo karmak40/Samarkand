@@ -972,4 +972,7 @@ export const IT: Record<string, string> = {
   'settings.leftHanded.hint': "Su quale lato stanno scatto e pausa. Lo stick appare sotto qualsiasi pollice.",
   'settings.leftHanded.right': "A destra",
   'settings.leftHanded.left': "A sinistra (mancino)",
+  'results.double': "×2 anime — guarda una pubblicità (+{n})",
+  'results.doubleWaiting': "Pubblicità…",
+  'results.doubled': "Raddoppiate: +{n} anime in banca",
 };

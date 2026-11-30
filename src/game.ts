@@ -11,7 +11,7 @@ import {
   SYNERGY_TUNING,
 } from './balance';
 import { type AdResult, type AdService, SimulatedAdService } from './core/ads';
-import { type AnalyticsService, biomeTag, NoAnalytics, RecordingAnalytics, roomTag } from './core/analytics';
+import { type AdPlacement, type AnalyticsService, biomeTag, NoAnalytics, RecordingAnalytics, roomTag } from './core/analytics';
 import { Camera } from './core/camera';
 import { haptic, setHapticsEnabled } from './core/haptics';
 import { Input } from './core/input';
@@ -47,6 +47,7 @@ import {
   drawPause,
   drawResults,
   newResultsView,
+  type DoubleSoulsState,
   type ResultsView,
   drawBossSlain,
   drawRoomIntro,
@@ -195,6 +196,8 @@ export class Game {
    */
   private readonly ads: AdService;
   private reviveAdUsed = false;
+  /** The results screen's "double the souls for an ad" offer, per finished run. */
+  private doubleSouls: DoubleSoulsState = 'none';
 
   /**
    * Play statistics — injected for the same reason `ads` is. The progression path of
@@ -1490,6 +1493,11 @@ export class Game {
       !horde && this.tracker.outcome === 'victory' ? this.meta.recordAscensionVictory(this.ascension.level) : null;
     this.earnedTrials = this.meta.recordRun(this.tracker, earned, { daily: this.isDailyRun, horde });
     this.reportRunEnd(earned);
+    // The second helping is offered for what the run actually banked, and only where
+    // an ad can be delivered: a button that can't keep its promise is not offered.
+    this.doubleSouls =
+      earned > 0 && !this.cinema.active && this.ads.isRewardedAdAvailable() ? 'offer' : 'none';
+    if (this.doubleSouls === 'offer') this.analytics.design(['ad', 'double_souls', 'offered']);
     this.resultsView.scroll = 0;
     this.state = 'results';
   }
@@ -2323,7 +2331,16 @@ export class Game {
               ? { level: this.hordeLevel, wave: this.hordeWaveNumber, newRecord: this.hordeNewRecord }
               : undefined,
           ascension: { level: this.ascension.level, opened: this.ascensionOpened },
+          doubleSouls: this.doubleSouls,
         }, this.resultsView);
+        if (action === 'double' && this.doubleSouls === 'offer') {
+          this.doubleSouls = 'watching';
+          this.analytics.ad('show', 'double_souls', this.ads.sdkName);
+          this.ads
+            .showRewardedAd()
+            .then((result) => this.resolveDoubleSouls(result))
+            .catch(() => this.resolveDoubleSouls('unavailable'));
+        }
         // "Again" after a daily replays the same day's seed — that is the whole
         // point of a daily: the run stays fixed, only you change. "Again" after a
         // Horde attempt replays the same level, win or lose — the ladder only
@@ -2515,7 +2532,30 @@ export class Game {
   }
 
   /** 'declined' is the player closing the ad early — not a failure to show one. */
-  private reportAdResult(result: AdResult, placement: 'revive' | 'reroll'): void {
+  /**
+   * The ad for a second helping of souls has settled. Paid into the bank the moment
+   * it completes, and saved — the results screen may be left before the next save.
+   * Guarded like the revive: by the time a long ad ends the player may have moved on,
+   * and a new run's results must not be the ones doubled.
+   */
+  private resolveDoubleSouls(result: AdResult): void {
+    if (this.state !== 'results' || this.doubleSouls !== 'watching') return;
+    this.reportAdResult(result, 'double_souls');
+    if (result !== 'completed') {
+      // Nothing was watched, so nothing was spent: the offer stays for another try.
+      this.doubleSouls = result === 'unavailable' ? 'none' : 'offer';
+      return;
+    }
+    const bonus = this.soulsAtRunStart;
+    this.meta.souls += bonus;
+    this.meta.lifetime.totalSouls += bonus;
+    this.meta.save();
+    this.soulsAtRunStart += bonus;
+    this.doubleSouls = 'done';
+    this.sound.secondWind();
+  }
+
+  private reportAdResult(result: AdResult, placement: AdPlacement): void {
     if (result === 'completed') this.analytics.ad('rewarded', placement, this.ads.sdkName);
     else if (result === 'unavailable') this.analytics.ad('failed', placement, this.ads.sdkName);
   }

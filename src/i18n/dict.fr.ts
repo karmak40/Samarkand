@@ -972,4 +972,7 @@ export const FR: Record<string, string> = {
   'settings.leftHanded.hint': "Sur quel bord se trouvent ruée et pause. Le stick apparaît sous n'importe quel pouce.",
   'settings.leftHanded.right': "À droite",
   'settings.leftHanded.left': "À gauche (gaucher)",
+  'results.double': "×2 âmes — regarder une pub (+{n})",
+  'results.doubleWaiting': "Pub en cours…",
+  'results.doubled': "Doublé : +{n} âmes en banque",
 };

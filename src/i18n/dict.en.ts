@@ -972,4 +972,7 @@ export const EN: Record<string, string> = {
   'settings.leftHanded.hint': "Which edge dash and pause sit on. The stick appears under whichever thumb lands.",
   'settings.leftHanded.right': "Right",
   'settings.leftHanded.left': "Left (left-handed)",
+  'results.double': "×2 souls — watch an ad (+{n})",
+  'results.doubleWaiting': "Ad playing…",
+  'results.doubled': "Doubled: +{n} souls banked",
 };

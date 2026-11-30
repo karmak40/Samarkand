@@ -972,4 +972,7 @@ export const UK: Record<string, string> = {
   'settings.leftHanded.hint': "З якого боку екрана ривок і пауза. Стік з'являється під будь-яким пальцем.",
   'settings.leftHanded.right': "Праворуч",
   'settings.leftHanded.left': "Ліворуч (шульга)",
+  'results.double': "×2 душ — дивитися рекламу (+{n})",
+  'results.doubleWaiting': "Реклама…",
+  'results.doubled': "Подвоєно: +{n} душ у скарбниці",
 };

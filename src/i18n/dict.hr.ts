@@ -972,4 +972,7 @@ export const HR: Record<string, string> = {
   'settings.leftHanded.hint': "Na kojem rubu su trzaj i pauza. Palica se pojavi ispod bilo kojeg palca.",
   'settings.leftHanded.right': "Desno",
   'settings.leftHanded.left': "Lijevo (ljevak)",
+  'results.double': "×2 duše — pogledaj oglas (+{n})",
+  'results.doubleWaiting': "Oglas…",
+  'results.doubled': "Udvostručeno: +{n} duša u riznici",
 };

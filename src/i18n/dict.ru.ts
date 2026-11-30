@@ -972,4 +972,7 @@ export const RU: Record<string, string> = {
   'settings.leftHanded.hint': "С какой стороны экрана рывок и пауза. Стик появляется под любым пальцем.",
   'settings.leftHanded.right': "Справа",
   'settings.leftHanded.left': "Слева (левша)",
+  'results.double': "×2 душ — смотреть рекламу (+{n})",
+  'results.doubleWaiting': "Реклама…",
+  'results.doubled': "Удвоено: +{n} душ в банке",
 };

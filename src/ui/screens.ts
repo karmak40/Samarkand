@@ -675,7 +675,10 @@ export function drawMutationSelect(
 
 // ---------------------------------------------------------------------------
 
-export type ResultsAction = 'none' | 'again' | 'menu';
+export type ResultsAction = 'none' | 'again' | 'menu' | 'double';
+
+/** The results screen's ad offer: not offered, on offer, waiting on the ad, paid. */
+export type DoubleSoulsState = 'none' | 'offer' | 'watching' | 'done';
 
 /** Persisted between frames so scrolling the narrow report survives a redraw. */
 export interface ResultsView {
@@ -710,6 +713,7 @@ export function drawResults(
     horde?: { level: number; wave: number; newRecord?: boolean };
     /** The rung the run was played on, and the rung its victory opened, if any. */
     ascension?: { level: number; opened: number | null };
+    doubleSouls?: DoubleSoulsState;
   } = { daily: false, earned: [] },
   view: ResultsView = newResultsView(),
 ): ResultsAction {
@@ -788,7 +792,11 @@ export function drawResults(
   }
 
   const top = 124;
-  const buttonY = ui.height - 62;
+  // The ad offer takes a row of its own above the two buttons, and the report
+  // above gives up that much height rather than running under it.
+  const offer = context.doubleSouls ?? 'none';
+  const offerH = offer === 'none' ? 0 : 50;
+  const buttonY = ui.height - 62 - offerH;
 
   if (ui.width >= RESULTS_STACK_WIDTH) {
     const margin = 40;
@@ -796,7 +804,7 @@ export function drawResults(
     const columnW = (ui.width - margin * 2 - columnGap * 2) / 3;
     // Freshly earned trials claim a strip above the buttons; the columns give it up.
     const stripH = context.earned.length > 0 ? 40 : 0;
-    const bodyH = ui.height - top - 96 - stripH;
+    const bodyH = ui.height - top - 96 - stripH - offerH;
 
     drawResultsOverview(ui, tracker, soulsEarned, rect(margin, top, columnW, bodyH));
     drawResultsDamage(ui, tracker, rect(margin + columnW + columnGap, top, columnW, bodyH));
@@ -810,6 +818,23 @@ export function drawResults(
   }
 
   let action: ResultsAction = 'none';
+
+  if (offer !== 'none') {
+    const offerW = Math.min(410, ui.width - 32);
+    const offerRect = rect(ui.width / 2 - offerW / 2, ui.height - 62 - 2, offerW, 42);
+    if (offer === 'done') {
+      ui.fittedText(t('results.doubled', { n: Math.floor(soulsEarned) }), ui.width / 2, offerRect.y + 21, {
+        size: 14, color: '#9fd7ff', align: 'center', baseline: 'middle', bold: true, maxWidth: offerW,
+      });
+    } else if (
+      ui.button(offerRect, offer === 'watching' ? t('results.doubleWaiting') : t('results.double', { n: Math.floor(soulsEarned) }), {
+        accent: '#9fd7ff',
+        disabled: offer === 'watching',
+      })
+    ) {
+      action = 'double';
+    }
+  }
 
   if (ui.button(rect(ui.width / 2 - 210, buttonY, 200, 46), t('results.again'), { accent: PALETTE.gold })) {
     action = 'again';

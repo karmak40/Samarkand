@@ -21,7 +21,7 @@ export type ProgressionStatus = 'start' | 'complete' | 'fail';
 export type ResourceFlow = 'source' | 'sink';
 export type AdEventAction = 'show' | 'rewarded' | 'failed';
 /** Where a rewarded video was offered. */
-export type AdPlacement = 'revive' | 'reroll';
+export type AdPlacement = 'revive' | 'reroll' | 'double_souls';
 
 export interface AnalyticsService {
   /**

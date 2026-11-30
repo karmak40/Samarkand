@@ -972,4 +972,7 @@ export const DE: Record<string, string> = {
   'settings.leftHanded.hint': "An welchem Rand Sprint und Pause liegen. Der Stick erscheint unter jedem Daumen.",
   'settings.leftHanded.right': "Rechts",
   'settings.leftHanded.left': "Links (Linkshänder)",
+  'results.double': "×2 Seelen — Werbung ansehen (+{n})",
+  'results.doubleWaiting': "Werbung läuft…",
+  'results.doubled': "Verdoppelt: +{n} Seelen gutgeschrieben",
 };
