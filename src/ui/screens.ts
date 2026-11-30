@@ -1,3 +1,4 @@
+import { type QuestDef } from '../progression/quests';
 import { weeklyModifier } from '../progression/weekly';
 import { HORDE_LEVELS } from '../balance';
 import { DAMAGE_INFO, DAMAGE_TYPES } from '../combat/damage';
@@ -715,10 +716,18 @@ export function drawResults(
     /** The rung the run was played on, and the rung its victory opened, if any. */
     ascension?: { level: number; opened: number | null };
     doubleSouls?: DoubleSoulsState;
+    /** Daily quests this run completed. */
+    quests?: readonly QuestDef[];
   } = { daily: false, earned: [] },
   view: ResultsView = newResultsView(),
 ): ResultsAction {
   ui.scrim(0.93);
+
+  // Trials and quests share the one strip: both are "the run also paid for this".
+  const rewards: RunReward[] = [
+    ...context.earned.map((def) => ({ name: achievementName(def), reward: def.reward })),
+    ...(context.quests ?? []).map((q) => ({ name: t('quests.done', { name: t(`quest.${q.measure}`, { n: q.target }) }), reward: q.reward })),
+  ];
 
   const victory = tracker.outcome === 'victory';
   const title = victory && context.horde ? t('results.hordeVictoryTitle') : victory ? t('results.victoryTitle') : t('results.defeatTitle');
@@ -804,7 +813,7 @@ export function drawResults(
     const columnGap = 24;
     const columnW = (ui.width - margin * 2 - columnGap * 2) / 3;
     // Freshly earned trials claim a strip above the buttons; the columns give it up.
-    const stripH = context.earned.length > 0 ? 40 : 0;
+    const stripH = rewards.length > 0 ? 40 : 0;
     const bodyH = ui.height - top - 96 - stripH - offerH;
 
     drawResultsOverview(ui, tracker, soulsEarned, rect(margin, top, columnW, bodyH));
@@ -812,10 +821,10 @@ export function drawResults(
     drawResultsRun(ui, tracker, rect(margin + (columnW + columnGap) * 2, top, columnW, bodyH));
 
     if (stripH > 0) {
-      drawEarnedTrials(ui, context.earned, rect(margin, top + bodyH + 4, ui.width - margin * 2, stripH - 8));
+      drawEarnedTrials(ui, rewards, rect(margin, top + bodyH + 4, ui.width - margin * 2, stripH - 8));
     }
   } else {
-    drawResultsStacked(ui, input, tracker, soulsEarned, context, view, top, buttonY - 24);
+    drawResultsStacked(ui, input, tracker, soulsEarned, rewards, view, top, buttonY - 24);
   }
 
   let action: ResultsAction = 'none';
@@ -867,7 +876,7 @@ function drawResultsStacked(
   input: Input,
   tracker: RunStats,
   soulsEarned: number,
-  context: { daily: boolean; earned: readonly AchievementDef[] },
+  rewards: readonly RunReward[],
   view: ResultsView,
   viewTop: number,
   viewBottomIn: number,
@@ -880,7 +889,7 @@ function drawResultsStacked(
   // Freshly earned trials get a fixed strip just above the scroll area rather than
   // scrolling with it — it is the one thing on this screen worth seeing without
   // having to go looking for it.
-  const stripH = context.earned.length > 0 ? 40 : 0;
+  const stripH = rewards.length > 0 ? 40 : 0;
   const viewBottom = viewBottomIn - stripH;
   const viewH = Math.max(60, viewBottom - viewTop);
   const gap = 16;
@@ -918,7 +927,7 @@ function drawResultsStacked(
   }
 
   if (stripH > 0) {
-    drawEarnedTrials(ui, context.earned, rect(margin, viewBottomIn - stripH + 6, w, stripH - 6));
+    drawEarnedTrials(ui, rewards, rect(margin, viewBottomIn - stripH + 6, w, stripH - 6));
   }
 }
 
@@ -928,9 +937,15 @@ function drawResultsStacked(
  * One line, listing as many as fit and counting the rest — the report behind it is
  * the point of the screen, and a wall of gold banners would bury it.
  */
+/** Something the run paid for besides its souls: a trial earned, a quest met. */
+export interface RunReward {
+  name: string;
+  reward: number;
+}
+
 function drawEarnedTrials(
   ui: Ui,
-  earned: readonly AchievementDef[],
+  earned: readonly RunReward[],
   bounds: ReturnType<typeof rect>,
 ): void {
   ui.panel(bounds, { fill: 'rgba(28,23,12,0.9)', border: PALETTE.borderStrong, radius: 5, shadow: false });
@@ -939,7 +954,7 @@ function drawEarnedTrials(
   const rest = earned.length - shown.length;
   const souls = earned.reduce((sum, def) => sum + def.reward, 0);
 
-  const label = shown.map(achievementName).join(' · ');
+  const label = shown.map((r) => r.name).join(' · ');
   const suffix = rest > 0 ? t('trials.andMore', { n: rest }) : '';
   const midY = bounds.y + bounds.h / 2;
 
@@ -1378,7 +1393,7 @@ export function drawMainMenu(
     ui.button(rect(bx + thirdW + 6, by, thirdW, 40), t('menu.trials'), {
       accent: PALETTE.gold,
       size: 12,
-      sub: `${meta.achievementCount} / ${meta.achievementTotal}`,
+      sub: questsSub(meta),
     })
   ) {
     action = 'trials';
@@ -1429,6 +1444,14 @@ export function drawMainMenu(
  * Before you have played it, the seed and the time left — the two things that make
  * it a shared event. Afterwards, the score to beat, since the run can be replayed.
  */
+/** The Trials button's line: today's quests while any are open, the trial count after. */
+function questsSub(meta: MetaProgress): string {
+  const q = meta.todaysQuests();
+  const done = q.claimed.filter(Boolean).length;
+  if (done < q.ids.length) return t('menu.questsSub', { done, total: q.ids.length });
+  return `${meta.achievementCount} / ${meta.achievementTotal}`;
+}
+
 function dailySubtitle(meta: MetaProgress): string {
   const today = meta.todaysDaily();
   if (today.runs === 0) {

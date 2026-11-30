@@ -2365,6 +2365,7 @@ export class Game {
               : undefined,
           ascension: { level: this.ascension.level, opened: this.ascensionOpened },
           doubleSouls: this.doubleSouls,
+          quests: this.meta.lastQuestsCompleted,
         }, this.resultsView);
         if (action === 'double' && this.doubleSouls === 'offer') {
           this.doubleSouls = 'watching';

@@ -1,3 +1,4 @@
+import { advanceQuests, freshQuestState, type QuestDef, type QuestState, sanitizeQuestState } from './quests';
 import { HORDE_LEVELS } from '../balance';
 import { DAMAGE_TYPES, type DamageType } from '../combat/damage';
 import { mirrorDurable } from '../core/durable';
@@ -204,6 +205,8 @@ export interface SaveData {
   /** Tutorial lessons already taught (see `progression/tutorial.ts`). */
   tutorial?: string[];
   daily: DailyRecord;
+  /** Today's quests (see `progression/quests.ts`). */
+  quests?: QuestState;
   /** Id of the body the next run starts in. */
   speciesId: string;
   /** Highest biome ever reached. Ratchets up only. */
@@ -302,6 +305,9 @@ export class MetaProgress implements ContentGate {
 
   /** Today's daily result, or a stale day's until the next daily run is played. */
   daily: DailyRecord = emptyDaily(dailyKey());
+  private quests: QuestState = freshQuestState();
+  /** Quests the last `recordRun` completed — read once by the results screen. */
+  lastQuestsCompleted: QuestDef[] = [];
 
   /**
    * Presentation and controls.
@@ -694,9 +700,22 @@ export class MetaProgress implements ContentGate {
       this.recordDaily(run, soulsEarned);
     }
 
+    // The day's quests, paid the moment they are met.
+    this.lastQuestsCompleted = advanceQuests(this.todaysQuests(), run, options.daily === true);
+    for (const quest of this.lastQuestsCompleted) {
+      this.souls += quest.reward;
+      l.totalSouls += quest.reward;
+    }
+
     const earned = this.claimAchievements(run, horde);
     this.save();
     return earned;
+  }
+
+  /** Today's quests, started over if the day has turned since they were dealt. */
+  todaysQuests(): QuestState {
+    if (this.quests.day !== dailyKey()) this.quests = freshQuestState();
+    return this.quests;
   }
 
   /** The enemy that has killed you the most, for the profile screen. */
@@ -740,6 +759,7 @@ export class MetaProgress implements ContentGate {
       achievements: [...this.achievements],
       tutorial: [...this.tutorial],
       daily: this.daily,
+      quests: this.quests,
       volume: this.volume,
       muted: this.muted,
       updatedAt: Date.now(),
@@ -850,6 +870,7 @@ export class MetaProgress implements ContentGate {
       if (daily && typeof daily.key === 'string') {
         this.daily = { ...emptyDaily(daily.key), ...daily };
       }
+      this.quests = sanitizeQuestState(data.quests);
 
       this.isNewProfile = false;
 
@@ -906,6 +927,7 @@ export class MetaProgress implements ContentGate {
     this.achievements.clear();
     this.tutorial.clear();
     this.daily = emptyDaily(dailyKey());
+    this.quests = freshQuestState();
     this.lifetime = emptyLifetime();
     this.isNewProfile = true;
     try {
