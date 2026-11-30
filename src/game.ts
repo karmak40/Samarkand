@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { Ambience } from './audio/ambience';
 import { AudioEngine } from './audio/engine';
 import { SoundBank } from './audio/sfx';
@@ -437,6 +438,7 @@ export class Game {
     // A phone is read at arm's length: nothing smaller than this, see `Ui.minTextSize`.
     this.ui.minTextSize = this.touchActive() ? 11 : 0;
     setHapticsEnabled(settings.haptics && !this.cinema.active);
+    this.input.setLeftHanded(settings.leftHanded);
     // Takes shot for a promo video aren't play — reels mode never reports.
     this.analytics.setEnabled(settings.analytics && !this.cinema.active);
 
@@ -1554,7 +1556,20 @@ export class Game {
    * dropped frame is a glitch; a dropped `requestAnimationFrame` is the end of the
    * session, so the two must not share a fate.
    */
-  private frame = (nowMs: number): void => {
+  private frame = (nowMs: number, forced = false): void => {
+    // Frame cap: a frame arriving before its slot is skipped outright — no update,
+    // no draw — and the next one simply sees a longer delta. The simulation steps
+    // at a fixed rate from real time, so a capped game plays identically, it just
+    // draws less. 30 is the player's choice for a phone that runs hot; 60 always
+    // applies in the phone shells, where a 90–120 Hz screen would otherwise have the
+    // game draw twice as often as anyone can tell, on battery. The browser on a
+    // high-refresh desktop monitor is left alone. A few ms of slack absorb the jitter
+    // in when the display actually fires.
+    const cap = this.meta.settings.frameCap === 30 ? 30 : Capacitor.isNativePlatform() ? 60 : 0;
+    if (!forced && cap > 0 && !this.cinema.active && nowMs - this.lastFrameMs < 1000 / cap - 3) {
+      requestAnimationFrame(this.frame);
+      return;
+    }
     const rawDelta = (nowMs - this.lastFrameMs) / 1000;
     this.lastFrameMs = nowMs;
     // Clamp so an alt-tab doesn't fast-forward the simulation.
@@ -2251,7 +2266,7 @@ export class Game {
         if (this.showBuildSheet) {
           drawBuildSheet(this.ui, this.monster, this.tracker, this.skillPool.takenList);
         }
-        if (!this.cinema.active) drawTouchControls(this.ui, this.input, this.meta.settings.touchControls);
+        if (!this.cinema.active) drawTouchControls(this.ui, this.input, this.meta.settings.touchControls, this.meta.settings.leftHanded);
         break;
 
       case 'cards':
@@ -2690,7 +2705,7 @@ export class Game {
    * console. This lets a dev harness advance time deterministically.
    */
   debugFrame(deltaMs: number): void {
-    this.frame(this.lastFrameMs + deltaMs);
+    this.frame(this.lastFrameMs + deltaMs, true);
   }
 
   /** Dev: jump straight to a room in the active biome's map, ending the current one normally. */

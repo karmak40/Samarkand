@@ -104,3 +104,17 @@ describe('dragStickOrigin', () => {
     expect(distance).toBeCloseTo(STICK_RADIUS, 5);
   });
 });
+
+describe('touchLayout, left-handed', () => {
+  it('mirrors every button onto the left edge at the same height', () => {
+    const right = touchLayout(390, 844);
+    const left = touchLayout(390, 844, true);
+    right.buttons.forEach((b, i) => {
+      const m = left.buttons[i]!;
+      expect(m.id).toBe(b.id);
+      expect(m.x).toBeCloseTo(390 - b.x);
+      expect(m.y).toBe(b.y);
+    });
+    expect(buttonAt(left, 390 - right.buttons[0]!.x, right.buttons[0]!.y)).toBe('dash');
+  });
+});

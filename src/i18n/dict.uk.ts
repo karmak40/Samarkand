@@ -965,4 +965,11 @@ export const UK: Record<string, string> = {
   'settings.haptics': 'Вібрація',
   'settings.haptics.hint': 'Відгук у руці: удари по монстру, ривок, загибель боса.',
   'key.space': 'ПРОБІЛ',
+  'settings.frameCap': "Частота кадрів",
+  'settings.frameCap.hint': "30 кадрів удвічі знижують навантаження: телефон менше гріється й довше тримає заряд. Гра від цього не змінюється.",
+  'settings.frameCap.value': "{n} к/с",
+  'settings.leftHanded': "Кнопки",
+  'settings.leftHanded.hint': "З якого боку екрана ривок і пауза. Стік з'являється під будь-яким пальцем.",
+  'settings.leftHanded.right': "Праворуч",
+  'settings.leftHanded.left': "Ліворуч (шульга)",
 };

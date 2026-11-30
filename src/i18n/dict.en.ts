@@ -965,4 +965,11 @@ export const EN: Record<string, string> = {
   'settings.haptics': 'Vibration',
   'settings.haptics.hint': 'Feel it in your hand: hits taken, dashes, a boss falling.',
   'key.space': 'SPACE',
+  'settings.frameCap': "Frame rate",
+  'settings.frameCap.hint': "30 halves the work: the phone runs cooler and the battery lasts longer. The game itself plays the same.",
+  'settings.frameCap.value': "{n} fps",
+  'settings.leftHanded': "Buttons",
+  'settings.leftHanded.hint': "Which edge dash and pause sit on. The stick appears under whichever thumb lands.",
+  'settings.leftHanded.right': "Right",
+  'settings.leftHanded.left': "Left (left-handed)",
 };

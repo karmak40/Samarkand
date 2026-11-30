@@ -965,4 +965,11 @@ export const DE: Record<string, string> = {
   'settings.haptics': 'Vibration',
   'settings.haptics.hint': 'Spürbar in der Hand: Treffer, Sprints, ein fallender Boss.',
   'key.space': 'LEERTASTE',
+  'settings.frameCap': "Bildrate",
+  'settings.frameCap.hint': "30 halbiert die Last: Das Handy bleibt kühler, der Akku hält länger. Das Spiel selbst bleibt gleich.",
+  'settings.frameCap.value': "{n} fps",
+  'settings.leftHanded': "Tasten",
+  'settings.leftHanded.hint': "An welchem Rand Sprint und Pause liegen. Der Stick erscheint unter jedem Daumen.",
+  'settings.leftHanded.right': "Rechts",
+  'settings.leftHanded.left': "Links (Linkshänder)",
 };

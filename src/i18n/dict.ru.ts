@@ -965,4 +965,11 @@ export const RU: Record<string, string> = {
   'settings.haptics': 'Вибрация',
   'settings.haptics.hint': 'Отклик в руке: удары по монстру, рывок, гибель босса.',
   'key.space': 'ПРОБЕЛ',
+  'settings.frameCap': "Частота кадров",
+  'settings.frameCap.hint': "30 кадров вдвое снижают нагрузку: телефон меньше греется и дольше держит заряд. Игра от этого не меняется.",
+  'settings.frameCap.value': "{n} к/с",
+  'settings.leftHanded': "Кнопки",
+  'settings.leftHanded.hint': "С какой стороны экрана рывок и пауза. Стик появляется под любым пальцем.",
+  'settings.leftHanded.right': "Справа",
+  'settings.leftHanded.left': "Слева (левша)",
 };

@@ -965,4 +965,11 @@ export const HR: Record<string, string> = {
   'settings.haptics': 'Vibracija',
   'settings.haptics.hint': 'Osjet u ruci: primljeni udarci, trzaji, pad poglavara.',
   'key.space': 'RAZMAK',
+  'settings.frameCap': "Broj sličica",
+  'settings.frameCap.hint': "30 prepolovi opterećenje: mobitel se manje grije, a baterija dulje traje. Igra ostaje ista.",
+  'settings.frameCap.value': "{n} fps",
+  'settings.leftHanded': "Tipke",
+  'settings.leftHanded.hint': "Na kojem rubu su trzaj i pauza. Palica se pojavi ispod bilo kojeg palca.",
+  'settings.leftHanded.right': "Desno",
+  'settings.leftHanded.left': "Lijevo (ljevak)",
 };

@@ -65,7 +65,7 @@ export interface TouchLayout {
  * already rests, and the two rarely-used buttons sit high enough that neither thumb
  * brushes them while steering.
  */
-export function touchLayout(width: number, height: number): TouchLayout {
+export function touchLayout(width: number, height: number, leftHanded = false): TouchLayout {
   const dashR = 36;
   const smallR = 20;
   const margin = 14;
@@ -106,6 +106,9 @@ export function touchLayout(width: number, height: number): TouchLayout {
     { id: 'stats', x, y: statsY, r: smallR },
   ];
 
+  // Left-handed: the same column, mirrored onto the left edge. The stick needs no
+  // mirroring — it appears wherever the other thumb lands.
+  if (leftHanded) return { buttons: buttons.map((b) => ({ ...b, x: width - b.x })) };
   return { buttons };
 }
 

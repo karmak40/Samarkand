@@ -20,13 +20,13 @@ const BUTTON_LABEL: Record<TouchButtonId, string> = {
  * every touch as a stick or button in that case, so a control drawn here would be one
  * that doesn't work.
  */
-export function drawTouchControls(ui: Ui, input: Input, mode: TouchControlsMode): void {
+export function drawTouchControls(ui: Ui, input: Input, mode: TouchControlsMode, leftHanded = false): void {
   if (mode === 'off') return;
   if (mode === 'auto' && !input.touchDetected) return;
 
   const ctx = ui.ctx;
   // Must match what Input hit-tests to the pixel.
-  const layout = touchLayout(ui.width, ui.height);
+  const layout = touchLayout(ui.width, ui.height, leftHanded);
 
   const stick = input.stickView();
   if (stick) {

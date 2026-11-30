@@ -185,3 +185,12 @@ describe('analytics consent', () => {
     expect(sanitizeSettings({ shake: 'low' })).toMatchObject({ analytics: false, analyticsAsked: false });
   });
 });
+
+describe('frame cap and handedness', () => {
+  it('default to 60 and right-handed, and keep only valid saved values', () => {
+    expect(sanitizeSettings({}).frameCap).toBe(60);
+    expect(sanitizeSettings({}).leftHanded).toBe(false);
+    expect(sanitizeSettings({ frameCap: 30, leftHanded: true })).toMatchObject({ frameCap: 30, leftHanded: true });
+    expect(sanitizeSettings({ frameCap: 45, leftHanded: 'yes' })).toMatchObject({ frameCap: 60, leftHanded: false });
+  });
+});

@@ -965,4 +965,11 @@ export const FR: Record<string, string> = {
   'settings.haptics': 'Vibrations',
   'settings.haptics.hint': 'Ressenti dans la main : coups reçus, ruées, chute d’un boss.',
   'key.space': 'ESPACE',
+  'settings.frameCap': "Images par seconde",
+  'settings.frameCap.hint': "30 divise la charge par deux : le téléphone chauffe moins et la batterie dure plus. Le jeu reste identique.",
+  'settings.frameCap.value': "{n} i/s",
+  'settings.leftHanded': "Boutons",
+  'settings.leftHanded.hint': "Sur quel bord se trouvent ruée et pause. Le stick apparaît sous n'importe quel pouce.",
+  'settings.leftHanded.right': "À droite",
+  'settings.leftHanded.left': "À gauche (gaucher)",
 };

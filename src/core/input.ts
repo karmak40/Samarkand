@@ -117,6 +117,7 @@ export class Input {
   private touchEnabled = false;
   private touchMode: TouchMode = 'ui';
   private layout: TouchLayout = touchLayout(0, 0);
+  private leftHanded = false;
 
   /**
    * What the system has claimed on each edge, pushed in by the game every frame.
@@ -233,6 +234,7 @@ export class Input {
       this.layout = touchLayout(
         bounds.width * this.viewScale - this.safe.left - this.safe.right,
         bounds.height * this.viewScale - this.safe.top - this.safe.bottom,
+        this.leftHanded,
       );
 
       for (const touch of Array.from(e.changedTouches)) {
@@ -384,6 +386,11 @@ export class Input {
    * live is a player setting, and whether a touch is steering or clicking depends on
    * which screen is open. This class has no business knowing about either.
    */
+  /** Mirror the touch buttons onto the left edge (see `touchLayout`). */
+  setLeftHanded(value: boolean): void {
+    this.leftHanded = value;
+  }
+
   setTouchContext(enabled: boolean, mode: TouchMode): void {
     if (mode !== this.touchMode || (this.touchEnabled && !enabled)) {
       // A finger mid-drag when a menu opens must not keep steering behind it — and,

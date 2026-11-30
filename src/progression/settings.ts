@@ -24,6 +24,9 @@ export type EffectsLevel = 'minimal' | 'reduced' | 'full';
  */
 export type TouchControlsMode = 'auto' | 'on' | 'off';
 
+export type FrameCap = 60 | 30;
+export const FRAME_CAPS: readonly FrameCap[] = [60, 30];
+
 export interface Settings {
   shake: ShakeLevel;
   /** Particle density. Also the lever for a machine that cannot keep up. */
@@ -37,6 +40,13 @@ export interface Settings {
   haptics: boolean;
   /** On-screen stick and buttons. Menus stay tappable whatever this says. */
   touchControls: TouchControlsMode;
+  /** Touch buttons on the left edge instead of the right, for a left thumb. */
+  leftHanded: boolean;
+  /**
+   * Frames drawn per second. 30 halves the work on a phone that runs hot or slow;
+   * the simulation steps at its fixed rate either way, so nothing plays differently.
+   */
+  frameCap: FrameCap;
   /**
    * Anonymous play statistics (see `core/analytics.ts` and PRIVACY.md). Opt-in:
    * off until the player says yes to the first-launch question (`ui/consent.ts`),
@@ -77,6 +87,8 @@ export function defaultSettings(): Settings {
     tips: true,
     haptics: true,
     touchControls: 'auto',
+    leftHanded: false,
+    frameCap: 60,
     analytics: false,
     analyticsAsked: false,
     bindings: { ...DEFAULT_BINDINGS },
@@ -103,6 +115,8 @@ export function sanitizeSettings(raw: unknown): Settings {
   if (typeof data.tips === 'boolean') settings.tips = data.tips;
   if (typeof data.haptics === 'boolean') settings.haptics = data.haptics;
   if (isTouchMode(data.touchControls)) settings.touchControls = data.touchControls;
+  if (typeof data.leftHanded === 'boolean') settings.leftHanded = data.leftHanded;
+  if (data.frameCap === 30 || data.frameCap === 60) settings.frameCap = data.frameCap;
   if (typeof data.analytics === 'boolean') settings.analytics = data.analytics;
   if (typeof data.analyticsAsked === 'boolean') settings.analyticsAsked = data.analyticsAsked;
   // A yes is only a yes if it was asked for. A save claiming consent without the

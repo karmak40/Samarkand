@@ -6,6 +6,8 @@ import { type MetaProgress } from '../progression/meta';
 import {
   EFFECTS_LEVELS,
   type EffectsLevel,
+  FRAME_CAPS,
+  type FrameCap,
   SHAKE_LEVELS,
   type ShakeLevel,
   TOUCH_MODES,
@@ -137,6 +139,18 @@ export function drawSettings(
     },
   });
 
+  y = choiceRow<FrameCap>(ui, x, y, panelW, {
+    label: t('settings.frameCap'),
+    hint: t('settings.frameCap.hint'),
+    options: FRAME_CAPS,
+    current: settings.frameCap,
+    labelOf: (value) => t('settings.frameCap.value', { n: value }),
+    onPick: (value) => {
+      settings.frameCap = value;
+      commit();
+    },
+  });
+
   y = choiceRow<boolean>(ui, x, y, panelW, {
     label: t('settings.damageNumbers'),
     hint: t('settings.damageNumbers.hint'),
@@ -227,6 +241,18 @@ export function drawSettings(
     labelOf: (value) => t(`settings.touchControls.${value}`),
     onPick: (value) => {
       settings.touchControls = value;
+      commit();
+    },
+  });
+
+  y = choiceRow<boolean>(ui, x, y, panelW, {
+    label: t('settings.leftHanded'),
+    hint: t('settings.leftHanded.hint'),
+    options: [false, true],
+    current: settings.leftHanded,
+    labelOf: (value) => t(value ? 'settings.leftHanded.left' : 'settings.leftHanded.right'),
+    onPick: (value) => {
+      settings.leftHanded = value;
       commit();
     },
   });
