@@ -23,7 +23,7 @@ import { CLOUD_KEY, pushCloud, reconcileCloud } from './cloud';
  */
 
 /** Every key worth surviving an eviction. */
-export const DURABLE_KEYS = ['samarkand.save.v1', 'samarkand.run.v1', 'samarkand.locale'] as const;
+export const DURABLE_KEYS = ['samarkand.save.v1', 'samarkand.run.v1', 'samarkand.locale', 'samarkand.player'] as const;
 export type DurableKey = (typeof DURABLE_KEYS)[number];
 
 function native(): boolean {

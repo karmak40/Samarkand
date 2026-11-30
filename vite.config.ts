@@ -79,7 +79,7 @@ export default defineConfig({
     outDir: 'dist',
   },
   test: {
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'netlify/**/*.test.ts'],
     // Save migration and profile tests need a localStorage; jsdom is the cheapest way
     // to get one without stubbing the API and testing the stub instead.
     environment: 'jsdom',

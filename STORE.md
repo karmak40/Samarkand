@@ -15,6 +15,7 @@
 | Игровые события, время кадра, текст ошибки | все | только после «Разрешить» в диалоге статистики | GameAnalytics |
 | Случайный ID установки, модель устройства, ОС, страна по IP | все | там же | GameAnalytics (добавляет сам) |
 | Рекламный ID, данные устройства, IP | только Android | игрок сам выбрал посмотреть рекламу; согласие UMP, где требуется | Google AdMob |
+| Случайный ID игрока, числа забега дня (поселения, убийства, время, тело) | все | только по кнопке «Отправить в таблицу дня» | наша функция на Netlify (публичная таблица под сгенерированным именем) |
 | Сохранение (профиль) | Android | системный бэкап включён | Google-аккаунт игрока (Auto Backup), нам недоступно |
 | Сохранение (профиль) | iOS | вход в iCloud | iCloud игрока (key-value), нам недоступно |
 
@@ -37,6 +38,8 @@
 | App info and performance → Diagnostics | да (время кадра; AdMob — сверить) | AdMob — сверить | необязательно | Analytics |
 | Device or other IDs | да (ID установки GA; рекламный ID AdMob) | да, AdMob | необязательно | Analytics; Advertising or marketing; Fraud prevention (AdMob) |
 | Location → Approximate location | да (страна по IP в GA; IP в AdMob) | AdMob — сверить | необязательно | Analytics; Advertising (AdMob) |
+| App activity → Other actions (результаты в таблице дня) | да (наша функция) | нет | необязательно (кнопка) | App functionality |
+| Device or other IDs (случайный ID игрока таблицы) | да | нет | необязательно | App functionality |
 
 Всё помечено «необязательно», потому что и статистика, и реклама включаются только
 выбором игрока. Резервная копия Auto Backup — не «сбор данных» разработчиком: она
@@ -56,7 +59,7 @@
 **Data used to track you:** нет (рекламы на iOS нет, данные не связываются с
 чужими).
 
-**Data not linked to you** — всё из GameAnalytics, только при согласии:
+**Data not linked to you**: GameAnalytics (только при согласии) и таблица дня (только по кнопке отправки):
 
 | Категория Apple | Что именно | Цель |
 | --- | --- | --- |
@@ -65,6 +68,8 @@
 | Diagnostics → Performance Data | время кадра | Analytics |
 | Identifiers → Device ID | случайный ID установки GameAnalytics | Analytics |
 | Location → Coarse Location | страна по IP (GameAnalytics) | Analytics |
+| Usage Data → Other Usage Data | числа забега, отправленные в таблицу дня | App Functionality |
+| Identifiers → User ID | случайный ID игрока таблицы (только при отправке) | App Functionality |
 
 iCloud key-value storage сюда не входит: это хранилище игрока, разработчик его не
 видит.

@@ -97,6 +97,22 @@ revive.
 The Web build has no ads, no AdMob, and no ad-consent prompt; the exception above
 is Android-only.
 
+## The daily leaderboard
+
+After a daily hunt, the results screen offers to submit the run to that day's
+public board. Nothing is sent unless you press that button. What is sent:
+
+- a random identifier the game makes up on your device the first time you
+  submit (not derived from the device, an account, or an advertising ID);
+- the run's numbers: which day, settlements cleared, kills, time, whether it
+  was a victory, and which body you played.
+
+The board shows each run under a name generated from that random identifier
+(for example "Grim Maw 112"); you never type a name, so nothing you write is
+published. Boards are kept on our hosting provider, Netlify, under its own
+privacy policy. To have your entries removed, write to the address below with
+the name your runs appear under.
+
 ## In-game statistics
 
 The live combat statistics and end-of-run summary (damage dealt, DPS, rooms

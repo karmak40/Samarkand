@@ -1,3 +1,4 @@
+import { leaderboardAvailable } from '../core/leaderboard';
 import { type QuestDef } from '../progression/quests';
 import { weeklyModifier } from '../progression/weekly';
 import { HORDE_LEVELS } from '../balance';
@@ -677,7 +678,15 @@ export function drawMutationSelect(
 
 // ---------------------------------------------------------------------------
 
-export type ResultsAction = 'none' | 'again' | 'menu' | 'double';
+export type ResultsAction = 'none' | 'again' | 'menu' | 'double' | 'submit' | 'board';
+
+/** A daily run's place on the board: not offered, offered, on its way, in, or failed. */
+export interface BoardSubmitState {
+  phase: 'none' | 'offer' | 'sending' | 'sent' | 'failed';
+  /** Once sent: where the run landed, out of how many. */
+  rank: number | null;
+  total: number;
+}
 
 /** The results screen's ad offer: not offered, on offer, waiting on the ad, paid. */
 export type DoubleSoulsState = 'none' | 'offer' | 'watching' | 'done';
@@ -718,10 +727,13 @@ export function drawResults(
     doubleSouls?: DoubleSoulsState;
     /** Daily quests this run completed. */
     quests?: readonly QuestDef[];
+    /** The daily board offer, for a daily run. */
+    board?: BoardSubmitState;
   } = { daily: false, earned: [] },
   view: ResultsView = newResultsView(),
 ): ResultsAction {
   ui.scrim(0.93);
+  let boardAction: ResultsAction = 'none';
 
   // Trials and quests share the one strip: both are "the run also paid for this".
   const rewards: RunReward[] = [
@@ -781,6 +793,30 @@ export function drawResults(
       letterSpacing: 2,
       maxWidth: ui.width - 48,
     });
+  } else if (context.board && context.board.phase !== 'none') {
+    // A daily's line is its way onto the board instead of its seed — the seed is
+    // the same for everyone today, the rank is the news.
+    const b = context.board;
+    const label =
+      b.phase === 'offer'
+        ? t('results.boardSubmit')
+        : b.phase === 'sending'
+          ? t('results.boardSending')
+          : b.phase === 'failed'
+            ? t('results.boardFailed')
+            : b.rank !== null
+              ? t('results.boardRank', { rank: b.rank, total: b.total })
+              : t('results.boardOpen');
+    const bw = Math.min(340, ui.width - 40);
+    if (
+      ui.button(rect(ui.width / 2 - bw / 2, 96, bw, 26), label, {
+        accent: '#8fd6a8',
+        size: 12,
+        disabled: b.phase === 'sending',
+      })
+    ) {
+      boardAction = b.phase === 'sent' ? 'board' : 'submit';
+    }
   } else {
     ui.fittedText(
       context.daily
@@ -827,7 +863,7 @@ export function drawResults(
     drawResultsStacked(ui, input, tracker, soulsEarned, rewards, view, top, buttonY - 24);
   }
 
-  let action: ResultsAction = 'none';
+  let action: ResultsAction = boardAction;
 
   if (offer !== 'none') {
     const offerW = Math.min(410, ui.width - 32);
@@ -1261,6 +1297,7 @@ export type MenuAction =
   | 'stats'
   | 'lair'
   | 'trials'
+  | 'board'
   | 'settings'
   | 'back'
   | 'reset';
@@ -1347,8 +1384,15 @@ export function drawMainMenu(
   // `Game.beginRun`), so the start-biome choice only matters on rung 0.
   if (meta.selectedAscension === 0) by = drawBiomeSelect(ui, meta, bx, by, buttonW);
 
-  if (ui.button(rect(bx, by, buttonW, 42), t('menu.daily'), { accent: '#8fd6a8', size: 15, sub: dailySubtitle(meta) })) {
+  // The board sits beside the daily it ranks, as a narrow button of its own —
+  // where a board can be reached at all.
+  const boardW = leaderboardAvailable() ? 58 : 0;
+  const dailyW = buttonW - (boardW > 0 ? boardW + 6 : 0);
+  if (ui.button(rect(bx, by, dailyW, 42), t('menu.daily'), { accent: '#8fd6a8', size: 15, sub: dailySubtitle(meta) })) {
     action = 'daily';
+  }
+  if (boardW > 0 && ui.button(rect(bx + dailyW + 6, by, boardW, 42), t('menu.board'), { accent: '#8fd6a8', size: 11 })) {
+    action = 'board';
   }
   by += 54;
   // The week's rule on the daily, in a line of its own under the button.

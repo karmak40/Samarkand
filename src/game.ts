@@ -46,6 +46,7 @@ import {
   drawPause,
   drawResults,
   newResultsView,
+  type BoardSubmitState,
   type DoubleSoulsState,
   type ResultsView,
   drawBossSlain,
@@ -84,6 +85,9 @@ import { BIOME_ROOMS, generateRoom, type PlannedSpawn, type RoomPlan } from './w
   STEPS,
   type TutorialContext,
 } from './progression/tutorial';
+import { fetchBoard, leaderboardAvailable, submitRun } from './core/leaderboard';
+import type { BoardResponse } from './progression/board';
+import { type BoardView, drawBoard, newBoardView } from './ui/board';
 import { getSkin } from './progression/skins';
 import { type WeeklyModifier, weeklyModifierFor } from './progression/weekly';
 import { keyLabel } from './ui/settings';
@@ -149,6 +153,7 @@ type GameState =
   | 'lifetime'
   | 'lair'
   | 'trials'
+  | 'board'
   | 'settings'
   | 'map'
   | 'playing'
@@ -197,6 +202,16 @@ export class Game {
    */
   private readonly ads: AdService;
   private reviveAdUsed = false;
+  /** The daily leaderboard screen, the day it shows, and where Back leads. */
+  private readonly boardView: BoardView = newBoardView();
+  private boardDay = '';
+  private boardReturn: GameState = 'menu';
+  /** A finished daily's way onto the board, and the board it came back with. */
+  private boardSubmit: BoardSubmitState = { phase: 'none', rank: null, total: 0 };
+  private boardSubmitted: BoardResponse | null = null;
+  /** The UTC day a daily hunt belongs to — fixed at its start, so midnight can't move it. */
+  private dailyDay = '';
+
   /** The week's rule, while a daily hunt is being played under it. */
   private weekly: WeeklyModifier | null = null;
   /** The results screen's "double the souls for an ad" offer, per finished run. */
@@ -574,7 +589,10 @@ export class Game {
     // A daily is compared against every other player on the same seed, so it is
     // always played on the plain rung, whatever the ladder is set to.
     if (!daily) this.applyAscension(this.meta.selectedAscension);
-    else this.applyWeekly(weeklyModifierFor(dailyKey()));
+    else {
+      this.dailyDay = dailyKey();
+      this.applyWeekly(weeklyModifierFor(this.dailyDay));
+    }
 
     // A checkpoint taken on another rung, or kept while the rung forbids them,
     // is not a head start this run may take — and left in place it would block
@@ -913,7 +931,10 @@ export class Game {
     this.resetRunState(run.seed, run.daily, species);
     this.hordeLevel = null;
     if (!run.daily) this.applyAscension(run.ascension);
-    else this.applyWeekly(weeklyModifierFor(run.dailyKey));
+    else {
+      this.dailyDay = run.dailyKey;
+      this.applyWeekly(weeklyModifierFor(run.dailyKey));
+    }
 
     this.runRng.setState(run.biomeRngState);
     this.generateBiome(run.biome, run.difficultyBase, run.totalRunRooms, run.biomeStartDepth);
@@ -1528,6 +1549,13 @@ export class Game {
     this.doubleSouls =
       earned > 0 && !this.cinema.active && this.ads.isRewardedAdAvailable() ? 'offer' : 'none';
     if (this.doubleSouls === 'offer') this.analytics.design(['ad', 'double_souls', 'offered']);
+    // A daily may go on the board — the player's choice, one tap on the results.
+    this.boardSubmitted = null;
+    this.boardSubmit = {
+      phase: this.isDailyRun && !this.cinema.active && leaderboardAvailable() ? 'offer' : 'none',
+      rank: null,
+      total: 0,
+    };
     this.resultsView.scroll = 0;
     this.state = 'results';
   }
@@ -1706,6 +1734,7 @@ export class Game {
       case 'lifetime':
       case 'lair':
       case 'trials':
+      case 'board':
       case 'settings':
       case 'hordeMenu':
       case 'ascension':
@@ -2166,6 +2195,7 @@ export class Game {
       }
       if (action === 'lair') this.state = 'lair';
       if (action === 'trials') this.state = 'trials';
+      if (action === 'board') this.openBoard('menu', dailyKey());
       if (action === 'settings') {
         this.settingsReturnState = 'menu';
         this.state = 'settings';
@@ -2217,6 +2247,13 @@ export class Game {
       if (drawSettings(this.ui, this.input, this.meta, this.settingsView) === 'back') {
         this.state = this.settingsReturnState;
       }
+      this.applyCursor();
+      return;
+    }
+
+    if (this.state === 'board') {
+      drawMenuBackdrop(this.ui, this.menuTime);
+      if (drawBoard(this.ui, this.input, this.boardView, this.boardDay) === 'back') this.state = this.boardReturn;
       this.applyCursor();
       return;
     }
@@ -2367,7 +2404,10 @@ export class Game {
           ascension: { level: this.ascension.level, opened: this.ascensionOpened },
           doubleSouls: this.doubleSouls,
           quests: this.meta.lastQuestsCompleted,
+          board: this.boardSubmit,
         }, this.resultsView);
+        if (action === 'submit' && (this.boardSubmit.phase === 'offer' || this.boardSubmit.phase === 'failed')) this.submitDaily();
+        if (action === 'board') this.openBoard('results', this.dailyDay, this.boardSubmitted);
         if (action === 'double' && this.doubleSouls === 'offer') {
           this.doubleSouls = 'watching';
           this.analytics.ad('show', 'double_souls', this.ads.sdkName);
@@ -2567,6 +2607,48 @@ export class Game {
   }
 
   /** 'declined' is the player closing the ad early — not a failure to show one. */
+  /** Send the daily that just ended to the board. */
+  private submitDaily(): void {
+    this.boardSubmit = { phase: 'sending', rank: null, total: 0 };
+    const tr = this.tracker;
+    void submitRun({
+      day: this.dailyDay,
+      seed: tr.seed,
+      rooms: tr.roomsCleared,
+      kills: tr.totalKills,
+      seconds: Math.max(5, Math.round(tr.elapsed)),
+      victory: tr.outcome === 'victory',
+      species: this.meta.speciesId,
+    }).then((response) => {
+      if (this.state !== 'results' || this.boardSubmit.phase !== 'sending') return;
+      this.boardSubmitted = response;
+      this.boardSubmit = response
+        ? { phase: 'sent', rank: response.rank, total: response.total }
+        : { phase: 'failed', rank: null, total: 0 };
+      this.analytics.design(['board', response ? 'submitted' : 'failed']);
+    });
+  }
+
+  /** Show a day's board, from data already in hand or fetched now. */
+  private openBoard(from: GameState, day: string, data: BoardResponse | null = null): void {
+    Object.assign(this.boardView, newBoardView());
+    this.boardDay = day;
+    this.boardReturn = from;
+    this.state = 'board';
+    if (data) {
+      this.boardView.data = data;
+      this.boardView.status = 'ready';
+      return;
+    }
+    const view = this.boardView;
+    void fetchBoard(day).then((response) => {
+      // Only if this is still the board that asked.
+      if (this.boardView !== view || this.boardDay !== day) return;
+      view.data = response;
+      view.status = response ? 'ready' : 'error';
+    });
+  }
+
   /**
    * The ad for a second helping of souls has settled. Paid into the bank the moment
    * it completes, and saved — the results screen may be left before the next save.

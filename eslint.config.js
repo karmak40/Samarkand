@@ -72,7 +72,7 @@ export default tseslint.config(
 
   {
     // Config files run in Node.
-    files: ['*.config.ts', '*.config.js', 'e2e/**/*.ts'],
+    files: ['*.config.ts', '*.config.js', 'e2e/**/*.ts', 'netlify/**/*.mts', 'netlify/**/*.ts'],
     languageOptions: {
       globals: globals.node,
       parserOptions: {

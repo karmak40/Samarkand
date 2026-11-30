@@ -26,6 +26,7 @@
     "playwright.config.ts",
     "eslint.config.js",
     "capacitor.config.ts",
-    "e2e"
+    "e2e",
+    "netlify"
   ]
 }
