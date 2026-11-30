@@ -65,6 +65,12 @@ class GameViewController: CAPBridgeViewController {
     /// and it is the only one that fires on a launch nobody rotates.
     private var loadObservation: NSKeyValueObservation?
 
+    /// Plugins that live in this target rather than in a package: Capacitor only
+    /// discovers the packaged ones by itself.
+    override open func capacitorDidLoad() {
+        bridge?.registerPluginInstance(CloudSavePlugin())
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         loadObservation = webView?.observe(\.isLoading, options: [.new]) { [weak self] _, change in
@@ -92,6 +98,60 @@ class GameViewController: CAPBridgeViewController {
         })();
         """
         webView.evaluateJavaScript(js)
+    }
+}
+
+/**
+ The profile in iCloud key-value storage, for `src/core/cloud.ts`.
+
+ `NSUbiquitousKeyValueStore` is the smallest iCloud there is: up to 1 MB, no
+ container, no CloudKit schema, synced across the player's devices and kept across
+ a reinstall. The save is a few kilobytes of JSON, which is exactly what it is for.
+
+ Without the iCloud entitlement (`App.entitlements`) — or with the player signed out
+ of iCloud — the store still answers, it just never leaves the device. So every
+ method here works either way and the JS side never has to ask which.
+
+ Lives in this file for the same reason `GameViewController` does: a new Swift file
+ means hand-edits to `project.pbxproj`.
+ */
+@objc(CloudSavePlugin)
+public class CloudSavePlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "CloudSavePlugin"
+    public let jsName = "CloudSave"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "get", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "set", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
+    ]
+
+    private var store: NSUbiquitousKeyValueStore { NSUbiquitousKeyValueStore.default }
+
+    @objc func get(_ call: CAPPluginCall) {
+        guard let key = call.getString("key") else { return call.reject("key is required") }
+        // Pulls whatever iCloud has delivered since launch into the local cache.
+        store.synchronize()
+        if let value = store.string(forKey: key) {
+            call.resolve(["value": value])
+        } else {
+            call.resolve(["value": NSNull()])
+        }
+    }
+
+    @objc func set(_ call: CAPPluginCall) {
+        guard let key = call.getString("key"), let value = call.getString("value") else {
+            return call.reject("key and value are required")
+        }
+        store.set(value, forKey: key)
+        store.synchronize()
+        call.resolve()
+    }
+
+    @objc func remove(_ call: CAPPluginCall) {
+        guard let key = call.getString("key") else { return call.reject("key is required") }
+        store.removeObject(forKey: key)
+        store.synchronize()
+        call.resolve()
     }
 }
 

@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
+import { CLOUD_KEY, pushCloud, reconcileCloud } from './cloud';
 
 /**
  * A second copy of the profile, outside the WebView.
@@ -32,6 +33,7 @@ function native(): boolean {
 /** Mirror one write (or, with `null`, a removal) into the native store. */
 export function mirrorDurable(key: DurableKey, value: string | null): void {
   if (!native()) return;
+  if (key === CLOUD_KEY) pushCloud(value);
   const done = value === null ? Preferences.remove({ key }) : Preferences.set({ key, value });
   done.catch((error: unknown) => console.warn('[samarkand] durable mirror failed:', key, error));
 }
@@ -63,5 +65,11 @@ export async function restoreDurable(): Promise<DurableKey[]> {
       console.warn('[samarkand] durable restore failed:', key, error);
     }
   }
+  // The cloud copy last: it is compared against whatever the local copies settled on.
+  const fromCloud = await reconcileCloud((value) => {
+    localStorage.setItem(CLOUD_KEY, value);
+    mirrorDurable(CLOUD_KEY, value);
+  });
+  if (fromCloud && !restored.includes(CLOUD_KEY)) restored.push(CLOUD_KEY);
   return restored;
 }

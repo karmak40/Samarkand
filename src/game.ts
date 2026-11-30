@@ -134,6 +134,11 @@ export interface CinemaOptions {
   timeScale: number;
   /** The monster's health is topped up every tick, so a take is never cut short by death. */
   immortal: boolean;
+  /**
+   * Lay the HUD out as on a phone (touch hints, larger text) while still drawing no
+   * stick or buttons — for store screenshots of the mobile game.
+   */
+  touchHud?: boolean;
 }
 
 type GameState =
@@ -385,6 +390,8 @@ export class Game {
 
   /** Smoothed cost of a frame in milliseconds, for the optional readout. */
   private frameCostMs = 0;
+  /** The last frame's update+draw time, unsmoothed — what `?bench` collects. */
+  lastFrameCostMs = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -1585,6 +1592,7 @@ export class Game {
       // Exponential smoothing: a raw per-frame number flickers too fast to read, and
       // the point of showing it is to notice a trend, not to catch one bad frame.
       const cost = performance.now() - started;
+      this.lastFrameCostMs = cost;
       this.frameCostMs = this.frameCostMs === 0 ? cost : this.frameCostMs * 0.9 + cost * 0.1;
     } catch (error) {
       this.recoverFromFrameError(error);
@@ -2519,7 +2527,7 @@ export class Game {
    * because their hardware happens to also have a touchscreen.
    */
   private touchActive(): boolean {
-    if (this.cinema.active) return false;
+    if (this.cinema.active) return this.cinema.touchHud === true;
     const mode = this.meta.settings.touchControls;
     if (mode === 'off') return false;
     if (mode === 'auto') return this.input.touchDetected;
@@ -2764,6 +2772,9 @@ export class Game {
   debugSkipHordeClock(secondsLeft = 1): void {
     if (this.hordeLevel === null) return;
     this.hordeElapsed = Math.max(this.hordeElapsed, this.hordeTargetSeconds - secondsLeft);
+    // The waves come with the clock: wave size grows with the wave count, so a clock
+    // wound forward on wave 1 would only ever show the opening trickle.
+    this.hordeWaveNumber = Math.max(this.hordeWaveNumber, Math.floor(this.hordeElapsed / HORDE_WAVE_CONFIG.spawnIntervalSeconds));
   }
 
   /**

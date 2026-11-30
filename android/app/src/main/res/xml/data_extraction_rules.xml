@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  What Android Auto Backup takes to the player's Google Drive, and what moves to a
+  new phone — the game's cloud save on Android (see src/core/cloud.ts).
+
+  Only the Capacitor Preferences file: src/core/durable.ts mirrors the profile, the
+  suspended run and the locale into it, and puts them back into the WebView's
+  storage at boot. Everything else is left behind on purpose — the WebView's own
+  directories are caches and a second copy of the same data, and the ad and
+  analytics SDKs' files are identifiers that belong to this install, not the player.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="CapacitorStorage.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="CapacitorStorage.xml" />
+    </device-transfer>
+</data-extraction-rules>

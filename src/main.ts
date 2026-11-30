@@ -125,6 +125,13 @@ async function boot(): Promise<void> {
     startReels(game);
   }
 
+  // Bench mode — frame-time percentiles on this device, see `src/bench/bench.ts`.
+  // `?bench` on the web, or a native build made with VITE_BENCH=1.
+  if (new URLSearchParams(window.location.search).has('bench') || import.meta.env.VITE_BENCH === '1') {
+    const { startBench } = await import('./bench/bench');
+    startBench(game);
+  }
+
   // Dev-only handle so the game can be inspected and hand-stepped from the console
   // (requestAnimationFrame is paused whenever the document is hidden).
   if (import.meta.env.DEV) {

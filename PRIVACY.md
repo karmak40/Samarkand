@@ -1,6 +1,6 @@
 # Samarkand — Privacy Policy
 
-*Effective: September 27, 2026*
+*Effective: November 30, 2026*
 
 Canonical, hosted copy: <https://onyx-systems.ch/privacy/samarkand>. This file is
 the source of truth version-controlled alongside the game; the hosted page should
@@ -9,17 +9,35 @@ match it. Update both together when the game's data handling changes.
 ## The short version
 
 Samarkand has no account system and no server of its own. Your progress — souls
-collected, unlocked mutations, settings — is saved locally, in your browser or on
-your device. Two things can leave your device, and only by your choice: anonymous
+collected, unlocked mutations, settings — is saved on your device, and on the
+phone apps also in your own Google or Apple backup (see below). Two things can leave your device, and only by your choice: anonymous
 gameplay statistics, if you allow them when the game asks, and, on Android, the
 data an optional rewarded ad hands to Google. Both are described below.
 
 ## What Samarkand stores, and where
 
 - **Run and meta-progression** (souls, unlocked mutations, best runs) — saved
-  in your browser's `localStorage` on Web, or in local app storage on Android.
+  in your browser's `localStorage` on Web, or in local app storage on Android and
+  iOS.
+- **An interrupted run** — the run you were in when the game was closed, so you
+  can continue it. Removed as soon as that run ends.
 - **Settings** — language, volume, your statistics choice, and other
   preferences — stored the same way.
+
+### Backups of your progress (Android and iOS)
+
+So that a new phone or a reinstall does not cost you your progress, the phone
+apps let your own platform account keep a copy of it. Neither copy goes to us:
+we have no access to either.
+
+- **Android** — the progress file is included in Android's own backup to your
+  Google account (Auto Backup), if backup is turned on on your device. Nothing
+  else from the app is included. Google handles this under its own privacy
+  policy; you can turn it off in your device's backup settings.
+- **iOS** — your progress is kept in iCloud key-value storage under your Apple
+  ID, if you are signed in to iCloud, and shared between your own devices.
+  Apple handles this under its own privacy policy; you can turn it off in
+  Settings → [your name] → iCloud.
 
 ## Anonymous gameplay statistics
 
@@ -90,9 +108,11 @@ have allowed them.
 ## Deleting your data
 
 Clearing your browser's site data for Samarkand (Web) or uninstalling the app
-(Android) removes all locally-stored progress, and with it the random
-identifier used for statistics. This is permanent and cannot be undone, since
-there is no server copy to restore from. The statistics already sent cannot be
+removes all locally-stored progress, and with it the random identifier used for
+statistics. We keep no server copy, so we cannot restore it. On the phone apps
+your own backup (above) may still hold a copy of your progress, which a
+reinstall will bring back; to remove it, delete the app's backup in your
+Google account's backups or in iCloud → Manage Storage. The statistics already sent cannot be
 linked back to you by the game; to ask GameAnalytics about them, use the contact
 in its privacy policy.
 

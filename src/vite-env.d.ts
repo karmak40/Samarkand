@@ -14,6 +14,9 @@ interface ImportMetaEnv {
    */
   readonly VITE_AD_PLATFORM?: 'crazygames' | 'poki';
 
+  /** `'1'` boots straight into the frame-time bench (`src/bench/bench.ts`) — for a test APK. */
+  readonly VITE_BENCH?: string;
+
   /**
    * Real AdMob rewarded ad unit ID for the Android build. Left unset in dev and in
    * any build that hasn't been given a real one yet — those fall back to Google's own
