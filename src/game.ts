@@ -6,6 +6,7 @@ import {
   BOSS_RUSH_CONFIG,
   BOSS_RUSH_STAGES,
   BUILDING_HP_SCALE_PER_ROOM_INDEX,
+  DOUBLE_SOULS_MIN_EARNED,
   HORDE_ENDLESS,
   HORDE_LEVELS,
   HORDE_TROPHY_CONFIG,
@@ -1734,8 +1735,11 @@ export class Game {
     this.reportRunEnd(earned);
     // The second helping is offered for what the run actually banked, and only where
     // an ad can be delivered: a button that can't keep its promise is not offered.
+    // Nor is one that promises next to nothing (`DOUBLE_SOULS_MIN_EARNED`).
     this.doubleSouls =
-      earned > 0 && !this.cinema.active && this.ads.isRewardedAdAvailable() ? 'offer' : 'none';
+      earned >= DOUBLE_SOULS_MIN_EARNED && !this.cinema.active && this.ads.isRewardedAdAvailable()
+        ? 'offer'
+        : 'none';
     if (this.doubleSouls === 'offer') this.analytics.design(['ad', 'double_souls', 'offered']);
     // A daily or an endless stand may go on the board — the player's choice, one
     // tap on the results.

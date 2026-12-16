@@ -2429,6 +2429,16 @@ export const STATUS_DEFS: Record<StatusId, StatusDef> = {
 /** Rooms per biome/map — how deep each biome's own run goes (world/roomgen.ts). */
 export const BIOME_ROOM_COUNT = 12;
 
+/**
+ * The least a run must bank before "watch an ad for ×2 souls" is offered.
+ *
+ * An early run pays about 30 souls. A button reading "+3" costs the player thirty
+ * seconds of video for nothing, and reads as the game begging for ad views — which is
+ * the one impression the offer must not give. Below this the results screen simply
+ * has no such button.
+ */
+export const DOUBLE_SOULS_MIN_EARNED = 12;
+
 /** Lanes on the run-map graph; 3 keeps every branch choice readable at a glance. */
 export const RUN_MAP_LANES = 3;
 
