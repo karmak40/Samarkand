@@ -23,14 +23,34 @@ export type AdEventAction = 'show' | 'rewarded' | 'failed';
 /** Where a rewarded video was offered. */
 export type AdPlacement = 'revive' | 'reroll' | 'double_souls';
 
+/**
+ * Where the player stands on statistics.
+ *
+ * - `pending` — not asked yet. The question waits until after the first run, so what
+ *   happened before it is held in memory (never sent, never written to disk) and is
+ *   either delivered on a yes or thrown away on a no.
+ * - `granted` — send.
+ * - `denied` — send nothing, and forget anything held.
+ */
+export type Consent = 'pending' | 'granted' | 'denied';
+
+/** Reads the profile's two flags: a yes only counts once the question was asked. */
+export function consentFrom(asked: boolean, allowed: boolean): Consent {
+  if (!asked) return 'pending';
+  return allowed ? 'granted' : 'denied';
+}
+
+/** How many events wait for an answer. A player who never reaches the question must not grow memory without bound. */
+const HELD_EVENT_LIMIT = 500;
+
 export interface AnalyticsService {
   /**
    * Whether this build has anywhere to send events at all. False means the consent
    * question is pointless and is never asked.
    */
   readonly configured: boolean;
-  /** Honours the player's setting: false stops anything more from being sent. */
-  setEnabled(enabled: boolean): void;
+  /** Honours the player's answer: anything more is sent, held for the answer, or dropped. */
+  setConsent(consent: Consent): void;
   progression(status: ProgressionStatus, parts: readonly string[], score?: number): void;
   resource(flow: ResourceFlow, currency: string, amount: number, itemType: string, itemId: string): void;
   design(path: readonly string[], value?: number): void;
@@ -41,7 +61,7 @@ export interface AnalyticsService {
 /** A build with no analytics configured. Every call is a no-op. */
 export class NoAnalytics implements AnalyticsService {
   readonly configured = false;
-  setEnabled(): void {}
+  setConsent(): void {}
   progression(): void {}
   resource(): void {}
   design(): void {}
@@ -58,10 +78,15 @@ export class RecordingAnalytics implements AnalyticsService {
   /** True so a dev build walks through the consent question like a release would. */
   readonly configured = true;
   readonly events: string[] = [];
-  enabled = true;
+  private consent: Consent = 'granted';
+  /** Events waiting for the answer, as a real backend would hold them. */
+  private held: string[] = [];
 
-  setEnabled(enabled: boolean): void {
-    this.enabled = enabled;
+  setConsent(consent: Consent): void {
+    this.consent = consent;
+    if (consent === 'pending') return;
+    if (consent === 'granted') for (const event of this.held) this.record(event);
+    this.held = [];
   }
   progression(status: ProgressionStatus, parts: readonly string[], score?: number): void {
     this.push(`progression ${status} ${progressionParts(parts).join(':')}${score !== undefined ? ` =${score}` : ''}`);
@@ -80,7 +105,15 @@ export class RecordingAnalytics implements AnalyticsService {
   }
 
   private push(event: string): void {
-    if (!this.enabled) return;
+    if (this.consent === 'denied') return;
+    if (this.consent === 'pending') {
+      if (this.held.length < HELD_EVENT_LIMIT) this.held.push(event);
+      return;
+    }
+    this.record(event);
+  }
+
+  private record(event: string): void {
     this.events.push(event);
     // A dev session can run for hours; the recent tail is all anyone reads.
     if (this.events.length > 500) this.events.splice(0, this.events.length - 500);
@@ -180,8 +213,10 @@ export class GameAnalyticsService implements AnalyticsService {
   private ga: GaCommand | null = null;
   private sdk: GaCommand | null = null;
   private config: GameAnalyticsConfig | null = null;
-  private enabled = false;
+  private consent: Consent = 'denied';
   private initialized = false;
+  /** Calls made before the player was asked; run on a yes, dropped on a no. */
+  private held: Array<(ga: GaCommand) => void> = [];
 
   /**
    * Load the SDK, and start it only if the player allows statistics.
@@ -192,7 +227,7 @@ export class GameAnalyticsService implements AnalyticsService {
    * even while event submission is switched off. So an opted-out player's SDK is
    * never initialized at all, and one who opts in later gets it initialized then.
    */
-  async init(config: GameAnalyticsConfig, enabled: boolean): Promise<void> {
+  async init(config: GameAnalyticsConfig, consent: Consent): Promise<void> {
     const module = (await import('gameanalytics')) as unknown as { default: GaCommand };
     const sdk = module.default;
 
@@ -210,12 +245,14 @@ export class GameAnalyticsService implements AnalyticsService {
       this.ga?.(document.hidden ? 'onStop' : 'onResume');
     });
 
-    this.setEnabled(enabled);
+    this.setConsent(consent);
   }
 
-  setEnabled(enabled: boolean): void {
-    if (enabled === this.enabled) return;
-    this.enabled = enabled;
+  setConsent(consent: Consent): void {
+    if (consent === this.consent) return;
+    this.consent = consent;
+    const enabled = consent === 'granted';
+    if (consent !== 'pending' && !enabled) this.held = [];
     const sdk = this.sdk;
     const config = this.config;
     if (!sdk || !config) return;
@@ -224,6 +261,9 @@ export class GameAnalyticsService implements AnalyticsService {
       sdk('initialize', config.gameKey, config.secretKey);
       this.initialized = true;
       this.ga = sdk;
+      const held = this.held;
+      this.held = [];
+      for (const send of held) send(sdk);
       return;
     }
     if (!this.initialized) return;
@@ -233,28 +273,35 @@ export class GameAnalyticsService implements AnalyticsService {
     this.ga = enabled ? sdk : null;
   }
 
+  /** Sends now, holds until the player has answered, or drops. */
+  private emit(send: (ga: GaCommand) => void): void {
+    if (this.ga) send(this.ga);
+    else if (this.consent === 'pending' && this.held.length < HELD_EVENT_LIMIT) this.held.push(send);
+  }
+
   progression(status: ProgressionStatus, parts: readonly string[], score?: number): void {
     const [p1 = '', p2 = '', p3 = ''] = progressionParts(parts);
-    this.ga?.('addProgressionEvent', GA_PROGRESSION[status], p1, p2, p3, score);
+    this.emit((ga) => ga('addProgressionEvent', GA_PROGRESSION[status], p1, p2, p3, score));
   }
 
   resource(flow: ResourceFlow, currency: string, amount: number, itemType: string, itemId: string): void {
     // GameAnalytics rejects a zero or negative amount; there is nothing to record anyway.
     if (!(amount > 0)) return;
-    this.ga?.('addResourceEvent', GA_FLOW[flow], currency, amount, itemType, eventPart(itemId));
+    this.emit((ga) => ga('addResourceEvent', GA_FLOW[flow], currency, amount, itemType, eventPart(itemId)));
   }
 
   design(path: readonly string[], value?: number): void {
-    this.ga?.('addDesignEvent', designEventId(path), value);
+    this.emit((ga) => ga('addDesignEvent', designEventId(path), value));
   }
 
   ad(action: AdEventAction, placement: AdPlacement, sdkName: string): void {
-    this.ga?.('addAdEvent', GA_AD_ACTION[action], GA_AD_REWARDED_VIDEO, sdkName, placement);
+    this.emit((ga) => ga('addAdEvent', GA_AD_ACTION[action], GA_AD_REWARDED_VIDEO, sdkName, placement));
   }
 
   error(message: string): void {
     // First line only: stacks carry file paths that differ per build and would split
     // one bug into a thousand distinct errors.
-    this.ga?.('addErrorEvent', GA_SEVERITY_ERROR, message.split('\n')[0]!.slice(0, 8000));
+    const text = message.split('\n')[0]!.slice(0, 8000);
+    this.emit((ga) => ga('addErrorEvent', GA_SEVERITY_ERROR, text));
   }
 }

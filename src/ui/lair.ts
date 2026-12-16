@@ -36,6 +36,11 @@ const CATEGORY_ACCENT: Record<LairTab, string> = {
  */
 const SPECIES_STATS: readonly StatKey[] = ['maxHp', 'damage', 'attackSpeed', 'moveSpeed'];
 
+/** Just the name of an unlock, for places that point at it without drawing it. */
+export function unlockName(unlock: UnlockDef): string {
+  return describe(unlock).name;
+}
+
 /** Name and description for an unlock, resolved from whichever table owns it. */
 function describe(unlock: UnlockDef): { name: string; description: string; accent: string } {
   switch (unlock.category) {

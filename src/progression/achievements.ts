@@ -1,4 +1,4 @@
-import { HORDE_LEVELS } from '../balance';
+import { HORDE_ENDLESS, HORDE_LEVELS } from '../balance';
 import type { DamageType } from '../combat/damage';
 import { BOSS_IDS } from '../entities/human';
 import { t } from '../i18n';
@@ -50,11 +50,19 @@ export interface HordeRunSnapshot {
   wave: number;
 }
 
+/** What a finished boss rush adds on top of its `RunStats`. */
+export interface BossRushSnapshot {
+  defeated: number;
+  total: number;
+}
+
 export interface AchievementContext {
   /** The run that just ended. Null when the trials screen asks about lifetime ones. */
   run: RunStats | null;
   /** Set when `run` was a Horde run; null for the campaign, a daily, or no run. */
   horde: HordeRunSnapshot | null;
+  /** Set when `run` was a boss rush. Like the Horde, never judged as a campaign run. */
+  bossRush?: BossRushSnapshot | null;
   lifetime: LifetimeSnapshot;
   /** Horde arenas survived at least once, from the permanent ladder. */
   hordeLevelsBeaten: number;
@@ -109,7 +117,7 @@ function runTrial(
     scope: 'run',
     reward,
     target: 1,
-    measure: (ctx) => (ctx.run && !ctx.horde && test(ctx.run) ? 1 : 0),
+    measure: (ctx) => (ctx.run && !ctx.horde && !ctx.bossRush && test(ctx.run) ? 1 : 0),
     vars,
   };
 }
@@ -128,6 +136,17 @@ function hordeTrial(
     target: 1,
     measure: (ctx) => (ctx.run && ctx.horde && test(ctx.run, ctx.horde) ? 1 : 0),
     vars,
+  };
+}
+
+/** Judges only a boss rush that just ended. */
+function bossRushTrial(id: string, reward: number, test: (run: RunStats, rush: BossRushSnapshot) => boolean): AchievementDef {
+  return {
+    id,
+    scope: 'run',
+    reward,
+    target: 1,
+    measure: (ctx) => (ctx.run && ctx.bossRush && test(ctx.run, ctx.bossRush) ? 1 : 0),
   };
 }
 
@@ -273,6 +292,10 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   lifeTrial('horde-regular', 40, 10, (l) => l.hordeRuns),
   hordeLadderTrial('horde-halfway', 90, Math.ceil(HORDE_LEVELS.length / 2)),
   hordeLadderTrial('horde-ladder', 200, HORDE_LEVELS.length),
+  // Ten minutes in the arena that never stops climbing.
+  hordeTrial('horde-endless', 80, (run, horde) => horde.level === HORDE_ENDLESS.level && run.elapsed >= 600, { n: 10 }),
+
+  bossRushTrial('boss-parade', 150, (run, rush) => run.outcome === 'victory' && rush.defeated >= rush.total),
 
   {
     id: 'curator',

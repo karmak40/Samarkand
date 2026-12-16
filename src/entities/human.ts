@@ -15,6 +15,7 @@ import {
 import { type DamagePacket, type DamageResult, type Defenses, type DamageType } from '../combat/damage';
 import { type StatusApplication } from '../combat/status';
 import { angleDelta, clamp, damp, dist2, TAU } from '../core/math';
+import { type RNG } from '../core/rng';
 import { t } from '../i18n';
 import { hexAlpha, shade } from '../render/monster-render';
 import { drawGroundShadow } from '../render/shadow';
@@ -158,6 +159,8 @@ export class Human extends Combatant {
   /** Set once the unit has noticed the monster; alerted units never calm down. */
   private alerted = false;
   private alertDelay = 0;
+  /** Which way to turn when both are as good: 1 or -1. See `muster`. */
+  side: 1 | -1 = 1;
 
   /** Panic level 0..1, from fear status or watching allies die. */
   private panic = 0;
@@ -216,7 +219,23 @@ export class Human extends Combatant {
 
     this.wanderX = x;
     this.wanderY = y;
-    this.alertDelay = 0.1 + Math.random() * 0.5;
+  }
+
+  /**
+   * Give this human the quirks that tell it from the one next to it: how long it takes
+   * to notice the monster, and which way it turns when either way would do.
+   *
+   * Handed in from the run rather than rolled here. They decide who moves where in the
+   * first second of a fight, so anything the seed doesn't cover — `Math.random`, an
+   * entity id, which keeps counting for as long as the page is open — would give two
+   * players of the same daily two different fights.
+   *
+   * @param musterIndex how many humans joined this arena before it; neighbours alternate,
+   *   so that a crowd splits around an obstacle instead of queueing at one corner
+   */
+  muster(rng: RNG, musterIndex: number): void {
+    this.alertDelay = 0.1 + rng.next() * 0.5;
+    this.side = musterIndex % 2 === 0 ? 1 : -1;
   }
 
   /** Extra damage on top of depth — the ascension ladder's, 1 otherwise. */
@@ -429,7 +448,7 @@ export class Human extends Combatant {
       // which otherwise strands them somewhere the monster can then barely
       // land a hit on at all.
       const away = Math.atan2(this.y - monster.y, this.x - monster.x);
-      const bias = ((this.id % 2) * 2 - 1) * 0.45;
+      const bias = this.side * 0.45;
       const repel = this.wallAvoidance(world);
       const steerX = Math.cos(away + bias) + repel.x * FLEE_WALL_AVOID_STRENGTH;
       const steerY = Math.sin(away + bias) + repel.y * FLEE_WALL_AVOID_STRENGTH;
@@ -549,8 +568,7 @@ export class Human extends Combatant {
             this.moveToward(toMonster + Math.PI, dt, 1.05, groundedSpeed);
           } else {
             // Strafe so archers are moving targets rather than statues.
-            const side = (this.id % 2) * 2 - 1;
-            this.moveToward(toMonster + (Math.PI / 2) * side, dt, 0.55, groundedSpeed);
+            this.moveToward(toMonster + (Math.PI / 2) * this.side, dt, 0.55, groundedSpeed);
           }
         } else {
           // Melee units stop at the edge of their reach instead of walking into
@@ -1453,8 +1471,8 @@ export class Human extends Combatant {
       const minDist = monster.radius + this.radius;
       if (d < minDist) {
         // Degenerate case: exactly co-located. Pick a deterministic direction.
-        const nx = d > 1e-3 ? dx / d : Math.cos(this.id);
-        const ny = d > 1e-3 ? dy / d : Math.sin(this.id);
+        const nx = d > 1e-3 ? dx / d : this.side;
+        const ny = d > 1e-3 ? dy / d : 0;
         this.x = monster.x + nx * minDist;
         this.y = monster.y + ny * minDist;
         // Kill inward momentum so the unit doesn't grind against the boundary.
@@ -1477,7 +1495,7 @@ export class Human extends Combatant {
         if (this.blockedTime > 0.3 && this.avoidTimer <= 0) {
           // Pick a consistent side per unit so a crowd fans around both edges of
           // the same building instead of all queueing at one corner.
-          this.avoidDir = this.id % 2 === 0 ? 1 : -1;
+          this.avoidDir = this.side;
           this.avoidTimer = 0.9;
           this.blockedTime = 0;
         }

@@ -1,10 +1,12 @@
 import { Camera } from '../core/camera';
 import { clamp, TAU, type Vec2 } from '../core/math';
 import { type Insets, NO_INSETS, readSafeAreaInsets } from '../core/safe-area';
+import type { Entity } from '../entities/entity';
 import type { Human } from '../entities/human';
 import { t } from '../i18n';
 import type { World } from '../world/world';
 import { hexAlpha } from './monster-render';
+import { drawOffset } from './motion';
 import { Terrain } from './terrain';
 
 /** See `Renderer.setFixedViewport`. */
@@ -222,7 +224,35 @@ export class Renderer {
     camera.zoom = clamp(Math.min(heightZoom, widthZoom), 0.6, 2.4) * this.zoomScale;
   }
 
-  drawWorld(world: World, camera: Camera, exit: Vec2 | null, exitOpen: boolean): void {
+  /**
+   * @param remainder how much of the last simulation step is still ahead of the picture,
+   *   0 to 1 — see `motion`
+   */
+  drawWorld(world: World, camera: Camera, exit: Vec2 | null, exitOpen: boolean, remainder = 0): void {
+    camera.setDrawOffset(drawOffset(camera, remainder));
+    try {
+      this.drawArena(world, camera, exit, exitOpen, remainder);
+    } finally {
+      // Even if a frame throws: the simulation reads this camera too.
+      camera.setDrawOffset({ x: 0, y: 0 });
+    }
+  }
+
+  /**
+   * Draw something where it is between steps.
+   *
+   * The canvas is shifted rather than the entity, so a projectile's trail or a health
+   * bar comes along with it and nothing the simulation owns is ever touched.
+   */
+  private drawMoving(entity: Entity, world: World, remainder: number): void {
+    const offset = drawOffset(entity, remainder);
+    const ctx = this.ctx;
+    ctx.translate(offset.x, offset.y);
+    entity.draw(ctx, world);
+    ctx.translate(-offset.x, -offset.y);
+  }
+
+  private drawArena(world: World, camera: Camera, exit: Vec2 | null, exitOpen: boolean, remainder: number): void {
     const ctx = this.ctx;
     const view = camera.visibleRect();
 
@@ -237,7 +267,10 @@ export class Renderer {
 
     if (exit && exitOpen) {
       this.drawExit(ctx, exit, world.time);
+      const offset = drawOffset(world.monster, remainder);
+      ctx.translate(offset.x, offset.y);
       this.drawExitGuide(ctx, world, exit);
+      ctx.translate(-offset.x, -offset.y);
     }
 
     // Y-sorted entities so things closer to the camera overlap correctly.
@@ -246,19 +279,20 @@ export class Renderer {
     for (const entity of drawables) {
       if (entity.x < view.x || entity.x > view.x + view.w) continue;
       if (entity.y < view.y - 200 || entity.y > view.y + view.h + 200) continue;
-      entity.draw(ctx, world);
+      this.drawMoving(entity, world, remainder);
     }
 
-    for (const projectile of world.projectiles) projectile.draw(ctx, world);
+    for (const projectile of world.projectiles) this.drawMoving(projectile, world, remainder);
 
     world.drawArcs(ctx);
-    world.particles.draw(ctx, view);
-    world.texts.draw(ctx, view);
+    const lag = world.stepSeconds * remainder;
+    world.particles.draw(ctx, view, lag);
+    world.texts.draw(ctx, view, lag);
 
     ctx.restore();
 
     this.drawVignette();
-    this.drawOffscreenMarkers(world, camera);
+    this.drawOffscreenMarkers(world, camera, remainder);
     if (exit && exitOpen) this.drawExitEdgeMarker(camera, exit);
 
     // The world is done; everything after this frame draws interface.
@@ -445,12 +479,13 @@ export class Renderer {
    * has an answer). Those two get their own bigger, brighter, pulsing markers and are
    * drawn outside the generic cap so a crowded room can never push them out.
    */
-  private drawOffscreenMarkers(world: World, camera: Camera): void {
+  private drawOffscreenMarkers(world: World, camera: Camera, remainder: number): void {
     const ctx = this.ctx;
     const { cx, cy, halfW, halfH } = this.markerBox(34);
 
-    const project = (wx: number, wy: number): { x: number; y: number; angle: number; onScreen: boolean } => {
-      const screen = camera.worldToScreen(wx, wy);
+    const project = (human: Human): { x: number; y: number; angle: number; onScreen: boolean } => {
+      const offset = drawOffset(human, remainder);
+      const screen = camera.worldToScreen(human.x + offset.x, human.y + offset.y);
       const onScreen =
         screen.x > -20 && screen.x < this.width + 20 && screen.y > -20 && screen.y < this.height + 20;
       const angle = Math.atan2(screen.y - cy, screen.x - cx);
@@ -497,7 +532,7 @@ export class Renderer {
     const special = new Set<Human>();
 
     if (target && target.alive) {
-      const point = project(target.x, target.y);
+      const point = project(target);
       if (!point.onScreen) {
         const isAttacker = attackers.has(target) && world.time - attackers.get(target)! < Renderer.THREAT_MARKER_WINDOW;
         drawArrow(point, isAttacker ? '#ff6a4c' : '#7fe0ff', 1, 12, true);
@@ -510,7 +545,7 @@ export class Renderer {
       const lastHit = attackers.get(human);
       if (lastHit === undefined || world.time - lastHit >= Renderer.THREAT_MARKER_WINDOW) continue;
 
-      const point = project(human.x, human.y);
+      const point = project(human);
       if (point.onScreen) continue;
       drawArrow(point, '#ff6a4c', 0.55 + 0.45 * pulse, 11, true);
       special.add(human);
@@ -520,7 +555,7 @@ export class Renderer {
     for (const human of world.humans) {
       if (!human.alive || special.has(human) || drawn >= 8) continue;
 
-      const point = project(human.x, human.y);
+      const point = project(human);
       if (point.onScreen) continue;
 
       drawArrow(point, human.archetype.role === 'boss' ? '#d8a13a' : '#a8232a', human.archetype.role === 'boss' ? 0.95 : 0.5, 9, false);

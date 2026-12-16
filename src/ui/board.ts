@@ -1,7 +1,7 @@
 import type { Input } from '../core/input';
 import { clamp } from '../core/math';
 import { t } from '../i18n';
-import type { BoardResponse } from '../progression/board';
+import type { BoardMode, BoardResponse } from '../progression/board';
 import { formatTime, PALETTE, rect, type Ui } from './widgets';
 
 /** What the leaderboard screen is showing. */
@@ -18,12 +18,14 @@ export function newBoardView(): BoardView {
 /**
  * The daily hunt's board: today's best runs from everyone who chose to submit
  * theirs, with the player's own row picked out and their rank under the title.
+ * The endless Horde's weekly board is the same screen with its own title and rows.
  */
-export function drawBoard(ui: Ui, input: Input, view: BoardView, day: string): 'none' | 'back' {
+export function drawBoard(ui: Ui, input: Input, view: BoardView, day: string, mode: BoardMode = 'daily'): 'none' | 'back' {
+  const horde = mode === 'horde';
   ui.scrim(0.94);
-  ui.fittedText(t('board.title'), ui.width / 2, 50, {
+  ui.fittedText(horde ? t('board.hordeTitle') : t('board.title'), ui.width / 2, 50, {
     size: 28,
-    color: '#8fd6a8',
+    color: horde ? PALETTE.bloodBright : '#8fd6a8',
     align: 'center',
     baseline: 'middle',
     letterSpacing: 8,
@@ -37,8 +39,8 @@ export function drawBoard(ui: Ui, input: Input, view: BoardView, day: string): '
       : view.status === 'error' || !data
         ? t('board.error')
         : data.rank !== null
-          ? t('board.rank', { rank: data.rank, total: data.total, day })
-          : t('board.count', { total: data.total, day });
+          ? t(horde ? 'board.hordeRank' : 'board.rank', { rank: data.rank, total: data.total, day })
+          : t(horde ? 'board.hordeCount' : 'board.count', { total: data.total, day });
   ui.fittedText(sub, ui.width / 2, 82, {
     size: 13,
     color: PALETTE.muted,
@@ -87,12 +89,14 @@ export function drawBoard(ui: Ui, input: Input, view: BoardView, day: string): '
         maxWidth: narrow ? w * 0.42 : w * 0.4,
         minScale: 0.7,
       });
-      const stats = e.victory
-        ? t('board.rowVictory', { kills: e.kills, time: formatTime(e.seconds) })
-        : t('board.row', { rooms: e.rooms, kills: e.kills });
+      const stats = horde
+        ? t('board.rowHorde', { time: formatTime(e.seconds), wave: e.wave ?? 0, kills: e.kills })
+        : e.victory
+          ? t('board.rowVictory', { kills: e.kills, time: formatTime(e.seconds) })
+          : t('board.row', { rooms: e.rooms, kills: e.kills });
       ui.fittedText(stats, x + w - 10, y + rowH / 2, {
         size: 12,
-        color: e.victory ? PALETTE.gold : PALETTE.muted,
+        color: e.victory && !horde ? PALETTE.gold : PALETTE.muted,
         align: 'right',
         baseline: 'middle',
         maxWidth: narrow ? w * 0.46 : w * 0.5,

@@ -6,9 +6,14 @@
  * the whole feature — one number derived from the UTC date, identical for everyone
  * on the planet for the same 24 hours.
  *
+ * What a profile has unlocked plays no part in it: a daily draws from everything there
+ * is. Only the body is the player's own.
+ *
  * UTC on purpose: a local-midnight rollover would give players in different
  * timezones different "todays", and comparing results would stop meaning anything.
  */
+
+import { seedFrom } from '../core/rng';
 
 const DAY_MS = 86_400_000;
 
@@ -21,18 +26,13 @@ export function dailyKey(nowMs: number = Date.now()): string {
 }
 
 /**
- * Hash a date key into a run seed (FNV-1a, 32-bit).
+ * Hash a date key into a run seed.
  *
  * Any hash would do; what matters is that consecutive days look unrelated, so the
  * daily doesn't drift through a family of similar maps over a week.
  */
 export function dailySeed(key: string = dailyKey()): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) {
-    hash ^= key.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash >>> 0;
+  return seedFrom(key);
 }
 
 /** Short shareable form of a seed: base36, uppercase, fixed width. */

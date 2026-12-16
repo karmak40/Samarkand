@@ -1,14 +1,17 @@
 import type { Input } from '../core/input';
 import { clamp } from '../core/math';
-import { HORDE_LEVELS } from '../balance';
+import { HORDE_ENDLESS, HORDE_LEVELS } from '../balance';
+import { leaderboardAvailable } from '../core/leaderboard';
 import { t } from '../i18n';
 import { type MetaProgress } from '../progression/meta';
 import { formatTime, PALETTE, rect, type Ui } from './widgets';
 
 export interface HordeMenuResult {
   back: boolean;
-  /** Level picked this frame, or -1. */
+  /** Level picked this frame (0 is the endless arena), or -1. */
   play: number;
+  /** The endless arena's weekly board was asked for. */
+  board: boolean;
 }
 
 /**
@@ -25,7 +28,7 @@ export function drawHordeMenu(
   state: { scroll: number },
 ): HordeMenuResult {
   ui.scrim(0.94);
-  const result: HordeMenuResult = { back: false, play: -1 };
+  const result: HordeMenuResult = { back: false, play: -1, board: false };
 
   ui.fittedText(t('horde.title'), ui.width / 2, 50, {
     size: 30,
@@ -58,7 +61,11 @@ export function drawHordeMenu(
   const listX = ui.width / 2 - listW / 2;
   const rowH = 78;
   const gap = 12;
-  const top = 150;
+
+  // --- the endless arena, above the ladder it is opened by ---------------------
+  drawEndlessRow(ui, meta, rect(listX, 150, listW, rowH), result);
+
+  const top = 150 + rowH + gap * 2;
   const bottom = ui.height - 84;
   const visibleRows = Math.max(1, Math.floor((bottom - top) / (rowH + gap)));
   const maxScroll = Math.max(0, HORDE_LEVELS.length - visibleRows);
@@ -151,4 +158,47 @@ export function drawHordeMenu(
   }
 
   return result;
+}
+
+/**
+ * The endless arena's row: no target, a weekly board, opened by surviving arena 1.
+ * The board button sits beside the row rather than inside it, so one tap can't be
+ * read as both.
+ */
+function drawEndlessRow(ui: Ui, meta: MetaProgress, bounds: ReturnType<typeof rect>, result: HordeMenuResult): void {
+  const open = meta.hordeEndlessOpen;
+  const boardW = open && leaderboardAvailable() ? 58 : 0;
+  const row = rect(bounds.x, bounds.y, bounds.w - (boardW > 0 ? boardW + 8 : 0), bounds.h);
+  const zone = open ? ui.hitZone(row) : { hovered: false, clicked: false };
+
+  ui.panel(row, {
+    fill: zone.hovered ? 'rgba(36,22,26,0.97)' : 'rgba(22,14,17,0.95)',
+    border: open ? (zone.hovered ? PALETTE.gold : PALETTE.bloodBright) : 'rgba(110,104,92,0.3)',
+    radius: 8,
+  });
+  ui.text(t('horde.endless'), row.x + 20, row.y + 26, {
+    size: 18,
+    color: open ? PALETTE.gold : PALETTE.dim,
+    baseline: 'middle',
+    bold: true,
+    letterSpacing: 2,
+  });
+  const record = meta.hordeRecords[HORDE_ENDLESS.level];
+  const line = !open
+    ? t('horde.endlessLocked')
+    : record
+      ? t('horde.best', { time: formatTime(record.bestSeconds), wave: record.bestWave, kills: record.bestKills })
+      : t('horde.endlessSub');
+  ui.fittedText(line, row.x + 20, row.y + 52, {
+    size: 12,
+    color: open ? (record ? '#cfeaff' : PALETTE.muted) : PALETTE.dim,
+    baseline: 'middle',
+    maxWidth: row.w - 40,
+    minScale: 0.7,
+  });
+  if (zone.clicked) result.play = HORDE_ENDLESS.level;
+
+  if (boardW > 0 && ui.button(rect(row.x + row.w + 8, row.y, boardW, row.h), t('menu.board'), { accent: PALETTE.gold, size: 11 })) {
+    result.board = true;
+  }
 }

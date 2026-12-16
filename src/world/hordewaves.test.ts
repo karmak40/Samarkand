@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ELITE_CHAMPIONS_EARLY, HORDE_LEVELS, HORDE_WAVE_CONFIG } from '../balance';
+import { ELITE_CHAMPIONS_EARLY, ELITE_CHAMPIONS_LATE, HORDE_ENDLESS, HORDE_LEVELS, HORDE_WAVE_CONFIG } from '../balance';
 import { RNG } from '../core/rng';
 import { HUMAN_ARCHETYPES } from '../entities/human';
 import { biomeEligible } from './roomgen';
@@ -105,5 +105,23 @@ describe('isEliteWave', () => {
     for (let n = 0; n < interval * 4; n++) {
       expect(isEliteWave(n)).toBe((n + 1) % interval === 0);
     }
+  });
+});
+
+describe('the endless arena and the flank', () => {
+  it('climbs faster than a ladder level from the same start', () => {
+    expect(hordeDifficultyTier(0, HORDE_ENDLESS.level)).toBe(HORDE_ENDLESS.startTier);
+    expect(hordeDifficultyTier(600, HORDE_ENDLESS.level)).toBeGreaterThan(hordeDifficultyTier(600, 1));
+  });
+
+  it('grows a wave by its size scale and marks elite champions', () => {
+    const normal = rollHordeWave(60, 1, 1, SPAWN_POINTS, new RNG(5));
+    const flank = rollHordeWave(60, 1, 1, SPAWN_POINTS, new RNG(5), 1.7);
+    expect(flank.length).toBeGreaterThan(normal.length);
+    expect(normal.some((s) => s.champion)).toBe(false);
+
+    const eliteWave = HORDE_WAVE_CONFIG.eliteWaveInterval - 1;
+    const elite = rollHordeWave(60, eliteWave, 1, SPAWN_POINTS, new RNG(5));
+    expect([ELITE_CHAMPIONS_EARLY, ELITE_CHAMPIONS_LATE]).toContainEqual(elite.filter((s) => s.champion).map((s) => s.id));
   });
 });

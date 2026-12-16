@@ -60,6 +60,20 @@ export default tseslint.config(
     },
   },
 
+  {
+    // The simulation. Anything random in here has to come from the run's seed, or two
+    // players of the same daily get two different fights; what is only ever looked at
+    // draws from `cosmeticRng`.
+    files: ['src/entities/**/*.ts', 'src/world/**/*.ts', 'src/combat/**/*.ts', 'src/progression/**/*.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        { object: 'Math', property: 'random', message: 'Use world.rng for gameplay, cosmeticRng for looks.' },
+      ],
+    },
+  },
+
   // The dev harness is plain JS pasted into a browser console, not part of the build,
   // so there is no project to type it against. Two entries rather than one: the first
   // brings its own `languageOptions`, and merging `globals` in separately leaves that

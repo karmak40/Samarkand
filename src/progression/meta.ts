@@ -1,6 +1,6 @@
 import { DEFAULT_SKIN_ID, getSkin } from './skins';
 import { advanceQuests, freshQuestState, type QuestDef, type QuestState, sanitizeQuestState } from './quests';
-import { HORDE_LEVELS } from '../balance';
+import { BOSS_RUSH_STAGES, HORDE_ENDLESS, HORDE_LEVELS } from '../balance';
 import { DAMAGE_TYPES, type DamageType } from '../combat/damage';
 import { mirrorDurable } from '../core/durable';
 import { type RunStats } from '../stats/tracker';
@@ -8,6 +8,7 @@ import {
   ACHIEVEMENT_COUNT,
   type AchievementContext,
   type AchievementDef,
+  type BossRushSnapshot,
   evaluateAchievements,
   type HordeRunSnapshot,
   getAchievement,
@@ -58,6 +59,9 @@ export interface LifetimeStats {
   /** Horde attempts and arenas survived, ever. */
   hordeRuns: number;
   hordeVictories: number;
+  /** Boss rush attempts, and rushes that felled every boss. */
+  bossRushRuns: number;
+  bossRushVictories: number;
   /** Runs each synergy has formed in, by synergy id. */
   synergiesFound: Record<string, number>;
   /** Runs each defender took the field in, by archetype id — the bestiary's "met". */
@@ -73,6 +77,25 @@ export interface HordeLevelRecord {
   bestSeconds: number;
   bestWave: number;
   bestKills: number;
+}
+
+/** The best boss rush so far: bosses felled, and how fast a full clear went. */
+export interface BossRushRecord {
+  attempts: number;
+  bestDefeated: number;
+  /** Seconds of the fastest full clear; 0 until there is one. */
+  fastestClear: number;
+}
+
+function sanitizeBossRush(raw: unknown): BossRushRecord {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<BossRushRecord>;
+  const count = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+  return {
+    attempts: Math.floor(count(r.attempts)),
+    bestDefeated: Math.min(BOSS_RUSH_STAGES.length, Math.floor(count(r.bestDefeated))),
+    fastestClear: count(r.fastestClear),
+  };
 }
 
 /** How one Horde attempt went, as `recordHordeResult` is told it. */
@@ -91,7 +114,8 @@ function sanitizeHordeRecords(raw: unknown): Record<number, HordeLevelRecord> {
     typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     const level = Number(key);
-    if (!HORDE_LEVELS.some((l) => l.level === level) || !value || typeof value !== 'object') continue;
+    const known = level === HORDE_ENDLESS.level || HORDE_LEVELS.some((l) => l.level === level);
+    if (!known || !value || typeof value !== 'object') continue;
     const r = value as Partial<HordeLevelRecord>;
     out[level] = {
       attempts: Math.floor(count(r.attempts)),
@@ -189,6 +213,8 @@ function emptyLifetime(): LifetimeStats {
     dailyRuns: 0,
     hordeRuns: 0,
     hordeVictories: 0,
+    bossRushRuns: 0,
+    bossRushVictories: 0,
     synergiesFound: {},
     enemiesMet: {},
     deathsByEnemy: {},
@@ -221,6 +247,8 @@ export interface SaveData {
   hordeLevelUnlocked: number;
   /** Personal bests per Horde arena, keyed by level. */
   hordeRecords?: Record<number, HordeLevelRecord>;
+  /** Best boss rush. */
+  bossRush?: BossRushRecord;
   /** Highest ascension rung won on; -1 before the first victory. Ratchets up only. */
   ascensionCleared?: number;
   /** Which rung the next campaign run is played on. */
@@ -288,6 +316,9 @@ export class MetaProgress implements ContentGate {
 
   /** Personal bests per Horde arena, keyed by level. Absent until first attempted. */
   hordeRecords: Record<number, HordeLevelRecord> = {};
+
+  /** Best boss rush so far. */
+  bossRush: BossRushRecord = sanitizeBossRush(null);
 
   /**
    * Highest ascension rung a campaign run has been won on, permanently; -1 until
@@ -470,6 +501,30 @@ export class MetaProgress implements ContentGate {
     return improved;
   }
 
+  /** Whether the endless arena is open: arena 1 has been survived. */
+  get hordeEndlessOpen(): boolean {
+    return this.hordeLevelUnlocked >= HORDE_ENDLESS.unlockedAt;
+  }
+
+  /**
+   * Score a finished boss rush. Returns whether it beat the best one — more bosses,
+   * or the same full clear faster. A first attempt is the baseline, not a record.
+   */
+  recordBossRushResult(defeated: number, seconds: number): boolean {
+    const prev = this.bossRush;
+    const full = defeated >= BOSS_RUSH_STAGES.length;
+    const improved =
+      prev.attempts > 0 &&
+      (defeated > prev.bestDefeated || (full && (prev.fastestClear === 0 || seconds < prev.fastestClear)));
+    this.bossRush = {
+      attempts: prev.attempts + 1,
+      bestDefeated: Math.max(prev.bestDefeated, defeated),
+      fastestClear: full ? (prev.fastestClear === 0 ? seconds : Math.min(prev.fastestClear, seconds)) : prev.fastestClear,
+    };
+    this.save();
+    return improved;
+  }
+
   /** Arenas survived at least once — what the ladder trials count. */
   get hordeLevelsBeaten(): number {
     return Math.min(this.hordeLevelUnlocked - 1, HORDE_LEVELS.length);
@@ -478,7 +533,9 @@ export class MetaProgress implements ContentGate {
   /** The best showing across every arena, for the chronicle. Zeros before any attempt. */
   hordeBest(): { seconds: number; wave: number; kills: number } {
     const best = { seconds: 0, wave: 0, kills: 0 };
-    for (const record of Object.values(this.hordeRecords)) {
+    for (const [level, record] of Object.entries(this.hordeRecords)) {
+      // The endless arena has no end to measure against; it keeps its own line.
+      if (Number(level) === HORDE_ENDLESS.level) continue;
       best.seconds = Math.max(best.seconds, record.bestSeconds);
       best.wave = Math.max(best.wave, record.bestWave);
       best.kills = Math.max(best.kills, record.bestKills);
@@ -604,10 +661,15 @@ export class MetaProgress implements ContentGate {
   // ---- trials --------------------------------------------------------------
 
   /** What the trials are judged against. `run` is null outside a finished run. */
-  achievementContext(run: RunStats | null, horde: HordeRunSnapshot | null = null): AchievementContext {
+  achievementContext(
+    run: RunStats | null,
+    horde: HordeRunSnapshot | null = null,
+    bossRush: BossRushSnapshot | null = null,
+  ): AchievementContext {
     return {
       run,
       horde,
+      bossRush,
       lifetime: this.lifetime,
       hordeLevelsBeaten: this.hordeLevelsBeaten,
       unlockedContent: this.unlockedCount,
@@ -632,8 +694,12 @@ export class MetaProgress implements ContentGate {
    * very run that finished it. Rewards are banked immediately — a trial that pays
    * out only on the next launch would feel broken.
    */
-  private claimAchievements(run: RunStats | null, horde: HordeRunSnapshot | null = null): AchievementDef[] {
-    const fresh = evaluateAchievements(this.achievementContext(run, horde), this.achievements);
+  private claimAchievements(
+    run: RunStats | null,
+    horde: HordeRunSnapshot | null = null,
+    bossRush: BossRushSnapshot | null = null,
+  ): AchievementDef[] {
+    const fresh = evaluateAchievements(this.achievementContext(run, horde, bossRush), this.achievements);
     for (const def of fresh) {
       this.achievements.add(def.id);
       this.souls += def.reward;
@@ -670,13 +736,19 @@ export class MetaProgress implements ContentGate {
   recordRun(
     run: RunStats,
     soulsEarned: number,
-    options: { daily?: boolean; horde?: HordeRunSnapshot } = {},
+    options: { daily?: boolean; horde?: HordeRunSnapshot; bossRush?: BossRushSnapshot } = {},
   ): AchievementDef[] {
     const l = this.lifetime;
     const horde = options.horde ?? null;
+    const bossRush = options.bossRush ?? null;
 
     l.runs++;
-    if (horde) {
+    if (bossRush) {
+      // A rush is its own ladder: felling all seven is not a campaign victory.
+      l.bossRushRuns++;
+      if (run.outcome === 'victory') l.bossRushVictories++;
+      else l.deaths++;
+    } else if (horde) {
       l.hordeRuns++;
       if (run.outcome === 'victory') l.hordeVictories++;
       else l.deaths++;
@@ -690,7 +762,7 @@ export class MetaProgress implements ContentGate {
     l.totalBuildings += run.buildingsDestroyed;
     l.totalPlaytime += run.elapsed;
 
-    if (!horde) {
+    if (!horde && !bossRush) {
       if (run.roomsCleared > l.deepestRoom) l.deepestRoom = run.roomsCleared;
       if (run.totalKills > l.bestKills) l.bestKills = run.totalKills;
       if (soulsEarned > l.bestSoulsInRun) l.bestSoulsInRun = soulsEarned;
@@ -736,7 +808,7 @@ export class MetaProgress implements ContentGate {
       l.totalSouls += quest.reward;
     }
 
-    const earned = this.claimAchievements(run, horde);
+    const earned = this.claimAchievements(run, horde, bossRush);
     this.save();
     return earned;
   }
@@ -779,6 +851,7 @@ export class MetaProgress implements ContentGate {
       selectedStartBiome: this.selectedStartBiome,
       hordeLevelUnlocked: this.hordeLevelUnlocked,
       hordeRecords: this.hordeRecords,
+      bossRush: this.bossRush,
       ascensionCleared: this.ascensionCleared,
       selectedAscension: this.selectedAscension,
       checkpointAscension: this.checkpointAscension,
@@ -861,6 +934,7 @@ export class MetaProgress implements ContentGate {
           ? Math.floor(data.hordeLevelUnlocked)
           : 1;
       this.hordeRecords = sanitizeHordeRecords(data.hordeRecords);
+      this.bossRush = sanitizeBossRush(data.bossRush);
 
       // Missing on any save older than this feature — defaults to no checkpoint,
       // same as a profile that has never died mid-run.
@@ -955,6 +1029,7 @@ export class MetaProgress implements ContentGate {
     this.selectedStartBiome = 1;
     this.hordeLevelUnlocked = 1;
     this.hordeRecords = {};
+    this.bossRush = sanitizeBossRush(null);
     this.ascensionCleared = -1;
     this.selectedAscension = 0;
     this.checkpointAscension = 0;

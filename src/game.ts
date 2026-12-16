@@ -3,20 +3,29 @@ import { Ambience } from './audio/ambience';
 import { AudioEngine } from './audio/engine';
 import { SoundBank } from './audio/sfx';
 import {
+  BOSS_RUSH_CONFIG,
+  BOSS_RUSH_STAGES,
   BUILDING_HP_SCALE_PER_ROOM_INDEX,
+  HORDE_ENDLESS,
   HORDE_LEVELS,
+  HORDE_TROPHY_CONFIG,
   HORDE_WAVE_CONFIG,
+  INPUT_BUFFER_SECONDS,
+  SECOND_BREATH_HEAL,
+  SLOW_BELL_INTERVAL_SCALE,
   MONSTER_BURNING_GROUND,
   ON_KILL_EFFECTS,
   SYNERGY_TUNING,
 } from './balance';
+import { ActionBuffer } from './core/action-buffer';
 import { type AdResult, type AdService, SimulatedAdService } from './core/ads';
-import { type AdPlacement, type AnalyticsService, biomeTag, NoAnalytics, RecordingAnalytics, roomTag } from './core/analytics';
+import { type AdPlacement, type AnalyticsService, biomeTag, consentFrom, NoAnalytics, RecordingAnalytics, roomTag } from './core/analytics';
 import { Camera } from './core/camera';
+import { FramePacer } from './core/frame-pacer';
 import { haptic, setHapticsEnabled } from './core/haptics';
-import { Input } from './core/input';
+import { type ActionName, Input } from './core/input';
 import { clamp, TAU, type Vec2 } from './core/math';
-import { RNG } from './core/rng';
+import { RNG, seedFrom } from './core/rng';
 import { Building } from './entities/building';
 import { Human, type HumanId } from './entities/human';
 import { Monster } from './entities/monster';
@@ -28,11 +37,14 @@ import { dailyKey, dailySeed } from './progression/daily';
 import { applyCurse, curseName, getCurse, rollCurses } from './progression/curses';
 import { type BehaviorFlag } from './progression/stats';
 import { drawMutations, getMutation, isEvolutionRoom, type Mutation } from './progression/evolution';
+import { type ContentGate, OPEN_GATE } from './progression/gate';
+import { nextGoal } from './progression/goal';
 import { type CheckpointBuild, MetaProgress } from './progression/meta';
 import { EFFECTS_SCALE, SHAKE_SCALE } from './progression/settings';
 import { getCard, type SkillCard, SkillPool } from './progression/skills';
 import { getSpecies, type Species } from './progression/species';
 import { clearSuspendedRun, loadSuspendedRun, saveSuspendedRun, type SuspendedRun } from './progression/suspend';
+import { stepRemainder } from './render/motion';
 import { type FixedViewport, Renderer } from './render/renderer';
 import { RunStats } from './stats/tracker';
 import { drawHud } from './ui/hud';
@@ -72,6 +84,7 @@ import { drawSettings, newSettingsView, type SettingsView } from './ui/settings'
 import { drawTouchControls } from './ui/touch-hud';
 import { PALETTE, Ui } from './ui/widgets';
 import { generateHordeArena } from './world/hordegen';
+import { type HordeEventKind, HordeEvents } from './world/hordeevents';
 import { hordeDifficultyTier, isEliteWave, rollHordeWave } from './world/hordewaves';
 import { BIOME_ROOMS, generateRoom, type PlannedSpawn, type RoomPlan } from './world/roomgen';
  import {
@@ -86,7 +99,8 @@ import { BIOME_ROOMS, generateRoom, type PlannedSpawn, type RoomPlan } from './w
   type TutorialContext,
 } from './progression/tutorial';
 import { fetchBoard, leaderboardAvailable, submitRun } from './core/leaderboard';
-import type { BoardResponse } from './progression/board';
+import { type BoardMode, type BoardResponse, hordeWeekKey } from './progression/board';
+import { drawTrophies } from './progression/trophies';
 import { type BoardView, drawBoard, newBoardView } from './ui/board';
 import { getSkin } from './progression/skins';
 import { type WeeklyModifier, weeklyModifierFor } from './progression/weekly';
@@ -99,6 +113,8 @@ import { World } from './world/world';
 const TOTAL_DEPTHS = BIOME_ROOMS * 3;
 const FIXED_STEP = 1 / 60;
 const MAX_STEPS_PER_FRAME = 5;
+/** Presses answered inside a simulation step, and so buffered rather than read per frame. */
+const SIMULATION_ACTIONS: readonly ActionName[] = ['dash', 'rage'];
 
 /** Consecutive failed frames before the game gives up on the current screen. */
 const BROKEN_FRAME_LIMIT = 60;
@@ -158,6 +174,7 @@ type GameState =
   | 'map'
   | 'playing'
   | 'cards'
+  | 'trophy'
   | 'mutation'
   | 'market'
   | 'cursed'
@@ -310,6 +327,28 @@ export class Game {
   private readonly hordeMenuView = { scroll: 0 };
   /** Whether the Horde run just scored beat an earlier attempt on its arena. */
   private hordeNewRecord = false;
+  /** Convoys, bombardments and flanks — see `world/hordeevents.ts`. */
+  private hordeEvents = new HordeEvents();
+  /** The champions of the last elite wave; wiping them out earns a trophy choice. */
+  private hordeChampions: Human[] = [];
+  /** The trophies on offer while `state === 'trophy'`. */
+  private pendingTrophies: SkillCard[] = [];
+
+  // --- boss rush --------------------------------------------------------------
+  /** Non-null exactly while a boss rush is active: the stage being fought. */
+  private bossRushStage: number | null = null;
+  /** Bosses felled this rush. */
+  private bossRushDefeated = 0;
+  /** Whether the boss rush just scored beat the best one. */
+  private bossRushNewRecord = false;
+  /**
+   * Where a level draft returns once spent, when it was opened before a fight
+   * rather than at the portal after one — the boss rush drafts going in.
+   */
+  private draftResumeState: GameState | null = null;
+
+  /** Which board the board screen shows, and the run's board, for the results. */
+  private boardMode: BoardMode = 'daily';
 
   /** The ascension rung this run is played on, folded into its effects. */
   private ascension: AscensionEffects = ascensionEffects(0);
@@ -400,6 +439,9 @@ export class Game {
 
   // --- loop -----------------------------------------------------------------
   private accumulator = 0;
+  private readonly pacer = new FramePacer();
+  /** Dash and rage presses, held until a simulation step can answer them. */
+  private readonly actions = new ActionBuffer<ActionName>(INPUT_BUFFER_SECONDS);
   private lastFrameMs = 0;
   private running = false;
 
@@ -461,7 +503,7 @@ export class Game {
     setHapticsEnabled(settings.haptics && !this.cinema.active);
     this.input.setLeftHanded(settings.leftHanded);
     // Takes shot for a promo video aren't play — reels mode never reports.
-    this.analytics.setEnabled(settings.analytics && !this.cinema.active);
+    this.analytics.setConsent(this.cinema.active ? 'denied' : consentFrom(settings.analyticsAsked, settings.analytics));
 
     if (this.world) {
       this.world.particles.densityScale = EFFECTS_SCALE[settings.effects];
@@ -523,7 +565,7 @@ export class Game {
     this.earnedTrials = [];
     this.runRng = new RNG(seed);
     this.tracker = new RunStats(seed);
-    this.skillPool = new SkillPool(this.runRng.fork(), this.meta);
+    this.skillPool = new SkillPool(this.runRng.fork(), this.contentGate);
 
     this.world = new World(this.runRng.fork(), this.tracker, this.camera, this.sound);
     this.monster = new Monster(0, 0, species);
@@ -531,7 +573,7 @@ export class Game {
     this.monster.syncMaxHp(true);
     this.monster.hp = this.monster.maxHp;
     this.world.monster = this.monster;
-    this.world.contentGate = this.meta;
+    this.world.contentGate = this.contentGate;
     this.soulsAtRunStart = 0;
     this.marketMaxHp = [];
     this.suspendWrittenOnMap = false;
@@ -540,7 +582,13 @@ export class Game {
 
     this.pendingCards = [];
     this.pendingMutations = [];
+    this.pendingTrophies = [];
     this.cardsReturnState = null;
+    this.draftResumeState = null;
+    this.hordeLevel = null;
+    this.bossRushStage = null;
+    this.hordeEvents = new HordeEvents();
+    this.hordeChampions = [];
     this.cardAdRerollPending = false;
     this.cardAdRerollUsed = false;
     Object.assign(this.mapView, initMapViewState());
@@ -558,19 +606,37 @@ export class Game {
     this.ascensionOpened = null;
   }
 
+  /**
+   * What may be offered in this run.
+   *
+   * Normally what the profile has bought. A daily offers everything to everybody: it
+   * ranks players against each other, and the same seed has to put the same cards in
+   * front of somebody's first hunt as in front of their hundredth.
+   */
+  private get contentGate(): ContentGate {
+    return this.isDailyRun ? OPEN_GATE : this.meta;
+  }
+
   /** The top level of every progression path: which mode this run is. */
-  private get runMode(): 'campaign' | 'daily' | 'horde' {
+  private get runMode(): 'campaign' | 'daily' | 'horde' | 'bossrush' {
+    if (this.bossRushStage !== null) return 'bossrush';
     return this.hordeLevel !== null ? 'horde' : this.isDailyRun ? 'daily' : 'campaign';
+  }
+
+  /** Whether the Horde run in progress is the endless arena. */
+  private get hordeEndless(): boolean {
+    return this.hordeLevel === HORDE_ENDLESS.level;
   }
 
   /** Progression path of the run as a whole — `campaign`, or `horde › level3`. */
   private get runProgress(): string[] {
-    return this.hordeLevel !== null ? ['horde', `level${this.hordeLevel}`] : [this.runMode];
+    if (this.hordeLevel !== null) return ['horde', this.hordeEndless ? 'endless' : `level${this.hordeLevel}`];
+    return [this.runMode];
   }
 
   private reportRunStart(): void {
     this.analytics.progression('start', this.runProgress);
-    const where = this.hordeLevel !== null ? 'arena' : biomeTag(this.biome);
+    const where = this.hordeLevel !== null || this.bossRushStage !== null ? 'arena' : biomeTag(this.biome);
     this.analytics.design(['run', 'start', this.runMode, this.meta.speciesId, where]);
     if (this.ascension.level > 0) this.analytics.design(['run', 'ascension', `rung${this.ascension.level}`]);
     if (this.weekly) this.analytics.design(['run', 'weekly', this.weekly.id]);
@@ -600,7 +666,7 @@ export class Game {
     if (!daily && this.meta.hasCheckpoint && !this.meta.canResumeCheckpoint) this.meta.clearCheckpoint();
 
     // A daily always starts at the true beginning regardless of a pending
-    // checkpoint. Everything else resumes from wherever the last non-victorious
+    // checkpoint or a preferred biome. Everything else resumes from wherever the last non-victorious
     // run's third room landed, same reasoning as the biome preference below:
     // asking the player to re-clear ground they already paid for in blood would
     // be friction, not a decision.
@@ -612,7 +678,7 @@ export class Game {
       // roster tuned for whatever the run had already grown into — replay the
       // build the checkpoint was taken with rather than just its depth.
       if (this.meta.checkpointBuild) this.applyCheckpointBuild(this.meta.checkpointBuild);
-    } else if (this.meta.selectedStartBiome >= 2 && this.ascension.level === 0) {
+    } else if (!daily && this.meta.selectedStartBiome >= 2 && this.ascension.level === 0) {
       // (A rung above zero is always the whole climb from the first biome: the
       // ladder measures a full campaign, not its last act.)
       // Biomes reached in a past run are a standing preference, same as the
@@ -732,6 +798,21 @@ export class Game {
   }
 
   /**
+   * Walk on into the next biome of the same run.
+   *
+   * Its map gets a sequence of its own first. `runRng` also rolls mutations and curses,
+   * so where it stands by now depends on which altars were visited — and the same seed
+   * would open onto a different second act for everyone who took another road.
+   *
+   * Done here and not in `generateBiome`, because resuming a run regenerates its biome
+   * from the state saved with it.
+   */
+  private climbInto(biome: 2 | 3): void {
+    this.runRng.setState(seedFrom(`${this.runRng.seed}:biome${biome}`));
+    this.generateBiome(biome, BIOME_ROOMS * (biome - 1), TOTAL_DEPTHS);
+  }
+
+  /**
    * Start a Horde run: one arena, a live wave spawner instead of a map, and no
    * portal — see `checkHordeProgress`/`enterArena`.
    */
@@ -745,13 +826,93 @@ export class Game {
     this.hordeSpawnTimer = HORDE_WAVE_CONFIG.warningLeadSeconds;
     this.hordeWarning = false;
     this.hordeWarningElite = false;
-    this.hordeTargetSeconds = HORDE_LEVELS.find((l) => l.level === level)?.targetSeconds ?? 0;
+    // The endless arena has no target: only death ends it.
+    this.hordeTargetSeconds =
+      level === HORDE_ENDLESS.level ? Infinity : HORDE_LEVELS.find((l) => l.level === level)?.targetSeconds ?? 0;
 
     const { plan, spawnPoints } = generateHordeArena(level, this.runRng.fork());
     this.hordeSpawnPoints = spawnPoints;
     this.enterArena(plan, Math.floor(hordeDifficultyTier(0, level)));
     this.state = 'hordePlaying';
     this.reportRunStart();
+  }
+
+  // ---- boss rush -------------------------------------------------------------
+
+  /**
+   * Start a boss rush: every boss in campaign order (`BOSS_RUSH_STAGES`), each in a
+   * boss arena of its own biome. The body arrives with a few levels banked and
+   * drafts them before the first fight; see `advanceBossRush` for what happens
+   * between bosses.
+   */
+  private beginBossRush(stage = 0): void {
+    this.resetRunState((Math.random() * 0xffffffff) >>> 0, false);
+    this.bossRushStage = 0;
+    this.bossRushDefeated = 0;
+    this.totalRunRooms = BOSS_RUSH_STAGES.length;
+    // A rush body arrives without a biome behind it — see `BOSS_RUSH_CONFIG`.
+    this.ascension = { ...this.ascension, enemyDamage: BOSS_RUSH_CONFIG.enemyDamage, bossHp: BOSS_RUSH_CONFIG.bossHp };
+    this.monster.stats.addModifier({ key: 'maxHp', flat: BOSS_RUSH_CONFIG.monsterMaxHpBonus, source: t('bossRush.source') });
+    this.monster.syncMaxHp(true);
+    this.monster.hp = this.monster.maxHp;
+    // A debug start further in gets the levels the earlier bosses would have paid.
+    this.bankLevels(BOSS_RUSH_CONFIG.startLevels + stage * (BOSS_RUSH_CONFIG.levelsPerBoss + 1));
+    this.bossRushDefeated = stage;
+    this.enterBossRushStage(stage);
+    this.reportRunStart();
+  }
+
+  /** Grant levels without the souls behind them: drafted like any banked level. */
+  private bankLevels(n: number): void {
+    this.monster.level += n;
+    this.monster.pendingLevels += n;
+  }
+
+  /** Build stage `index`'s arena and drop the monster in, drafting any banked levels first. */
+  private enterBossRushStage(index: number): void {
+    const stage = BOSS_RUSH_STAGES[index];
+    if (!stage) return;
+    this.bossRushStage = index;
+    this.biome = stage.biome;
+    const rolled = generateRoom(stage.depth, this.runRng.fork(), 'boss', stage.biome, { bossId: stage.boss });
+    // The boss alone. A campaign boss room's garrison — turrets, archers, riders —
+    // is a test of a whole biome's build; thrown at a rush build of a few drafts it
+    // killed the monster before it reached the boss. Escorts a boss summons itself
+    // are part of its fight and still come.
+    const plan: RoomPlan = { ...rolled, spawns: rolled.spawns.filter((s) => s.id === stage.boss), reinforcements: [] };
+    this.enterArena(plan, stage.depth);
+    this.state = 'playing';
+    this.roomProgress = ['bossrush', `boss${index + 1}`];
+    this.analytics.progression('start', this.roomProgress);
+    // Spent before the fight, then straight back into it.
+    if (this.monster.pendingLevels > 0) {
+      this.draftResumeState = 'playing';
+      if (!this.offerCards()) this.draftResumeState = null;
+    }
+  }
+
+  /**
+   * A boss is down and the portal taken: pay for it, then the next — or the end.
+   * Takes over from `returnToMap`, which is where a campaign room hands back.
+   */
+  private advanceBossRush(): void {
+    const stage = this.bossRushStage;
+    if (stage === null) return;
+    this.bossRushDefeated = stage + 1;
+    const bonus = BOSS_RUSH_CONFIG.soulsPerBoss;
+    this.monster.souls += bonus;
+    this.monster.soulsThisRun += bonus;
+
+    if (stage + 1 >= BOSS_RUSH_STAGES.length) {
+      this.tracker.outcome = 'victory';
+      this.sound.victory();
+      this.finishRun();
+      return;
+    }
+
+    this.monster.heal(this.monster.maxHp * BOSS_RUSH_CONFIG.healBetween, this.world, t('bossRush.breath'));
+    this.bankLevels(BOSS_RUSH_CONFIG.levelsPerBoss);
+    this.enterBossRushStage(stage + 1);
   }
 
   // ---- map navigation ------------------------------------------------------
@@ -806,13 +967,19 @@ export class Game {
    * directly) actually finishes it.
    */
   private returnToMap(): void {
+    if (this.bossRushStage !== null) {
+      this.advanceBossRush();
+      return;
+    }
     const node = this.currentNodeId !== null ? this.runMap.nodes[this.currentNodeId] : null;
 
     // Every third room cleared becomes the checkpoint the next run resumes
     // from if this one doesn't end in victory. Market and altar stops don't
     // move `roomsCleared`, so passing through one between fights can't
     // re-trigger this on a room already checkpointed.
-    if (node && this.tracker.roomsCleared > 0 && this.tracker.roomsCleared % 3 === 0) {
+    // Never from a daily: its build holds cards the profile may not own, and the climb
+    // it would overwrite belongs to the campaign.
+    if (!this.isDailyRun && node && this.tracker.roomsCleared > 0 && this.tracker.roomsCleared % 3 === 0) {
       this.meta.recordCheckpoint(
         this.biome,
         node.depth + this.biomeStartDepth,
@@ -828,7 +995,7 @@ export class Game {
         // the player the unlock they just earned reaching it.
         this.meta.recordBiomeReached(2);
         this.sound.victory();
-        this.generateBiome(2, BIOME_ROOMS, TOTAL_DEPTHS);
+        this.climbInto(2);
         return;
       }
       if (this.biome === 2) {
@@ -836,14 +1003,15 @@ export class Game {
         // how this run's climb through it goes.
         this.meta.recordBiomeReached(3);
         this.sound.victory();
-        this.generateBiome(3, BIOME_ROOMS * 2, TOTAL_DEPTHS);
+        this.climbInto(3);
         return;
       }
       this.tracker.outcome = 'victory';
       this.sound.victory();
       // The run is won — the next hunt starts from the top, not from a
-      // checkpoint that belonged to the climb that just finished.
-      this.meta.clearCheckpoint();
+      // checkpoint that belonged to the climb that just finished. A daily was never
+      // that climb.
+      if (!this.isDailyRun) this.meta.clearCheckpoint();
       this.finishRun();
       return;
     }
@@ -855,8 +1023,9 @@ export class Game {
    * `progression/suspend.ts`. `pendingNodeId` names a fight being entered.
    */
   private suspendRun(pendingNodeId: number | null): void {
-    // The Horde has no "between" to resume from, and a promo take is not a run.
-    if (this.hordeLevel !== null || this.cinema.active || this.monster.hp <= 0) return;
+    // The Horde and the boss rush have no "between" to resume from, and a promo
+    // take is not a run.
+    if (this.hordeLevel !== null || this.bossRushStage !== null || this.cinema.active || this.monster.hp <= 0) return;
     const run: SuspendedRun = {
       version: 1,
       seed: this.runRng.seed,
@@ -1032,8 +1201,8 @@ export class Game {
 
     world.spawnHuman = (id, x, y, tier) => {
       const human = this.makeHuman(id, x, y, tier);
+      world.addHuman(human);
       human.alert();
-      world.humans.push(human);
     };
 
     world.onBuildingBreached = (building, occupants) => {
@@ -1049,9 +1218,9 @@ export class Game {
           building.y + Math.sin(angle) * radius,
           this.roomIndex,
         );
+        world.addHuman(human);
         human.alert();
         human.witnessDeath(1);
-        world.humans.push(human);
       }
       // Newcomers count toward the room's total so the progress bar stays honest.
       this.humansAtRoomStart += occupants;
@@ -1260,6 +1429,10 @@ export class Game {
     const plan = this.plansByNode.get(nodeId);
     if (!plan) return;
     const index = this.difficultyBase + this.runMap.nodes[nodeId]!.depth;
+    // Each fight starts its own sequence. Carried on from the last one, it would stand
+    // wherever that fight's every shot and crit had left it, and no two players of the
+    // same seed would find the same people hiding in the second village's houses.
+    this.world.rng.setState(seedFrom(`${this.runRng.seed}:biome${this.biome}:node${nodeId}`));
     this.enterArena(plan, index);
   }
 
@@ -1296,6 +1469,7 @@ export class Game {
     this.monster.y = plan.monsterStart.y;
     this.monster.vx = 0;
     this.monster.vy = 0;
+    this.monster.resetMotion();
     this.monster.statuses.clear();
     this.monster.onRoomStart(this.world);
     this.lastHp = this.monster.hp;
@@ -1322,7 +1496,8 @@ export class Game {
    * reinforcements already know exactly where the fight is the moment they arrive
    * (same convention `world.spawnHuman` uses for a building-breach spawn).
    */
-  private spawnHumans(spawns: readonly PlannedSpawn[], tier: number, alertNow: boolean): void {
+  private spawnHumans(spawns: readonly PlannedSpawn[], tier: number, alertNow: boolean): Human[] {
+    const spawned: Human[] = [];
     for (const spawn of spawns) {
       const human = this.makeHuman(spawn.id, spawn.x, spawn.y, tier);
       // Turrets built with `mountedBuildingIndex` (roomgen.ts) are shielded by that
@@ -1331,9 +1506,11 @@ export class Game {
       if (spawn.mountedBuildingIndex !== undefined) {
         human.mountedOn = this.world.buildings[spawn.mountedBuildingIndex] ?? null;
       }
+      this.world.addHuman(human);
       if (alertNow) human.alert();
-      this.world.humans.push(human);
+      spawned.push(human);
     }
+    return spawned;
   }
 
   private completeRoom(): void {
@@ -1347,13 +1524,17 @@ export class Game {
 
     // Skill cards come from levelling, which the player spends whenever they like.
     // Depth only gates evolution, which is a bigger, rarer decision.
-    if (isEvolutionRoom(this.roomIndex)) {
+    const evolve =
+      this.bossRushStage !== null
+        ? BOSS_RUSH_CONFIG.mutationAfter.includes(this.bossRushStage)
+        : isEvolutionRoom(this.roomIndex);
+    if (evolve) {
       this.pendingMutations = drawMutations(
         this.runRng,
         this.monster.mutations,
         this.monster.stats,
         3,
-        this.meta,
+        this.contentGate,
       );
       if (this.pendingMutations.length > 0) {
         this.state = 'mutation';
@@ -1515,9 +1696,9 @@ export class Game {
 
   private finishRun(): void {
     this.ads.notifyGameplayStop();
-    // Scored, so nothing is left to resume. A Horde run never wrote a snapshot, and
-    // must not wipe the campaign run that may be waiting behind it.
-    if (this.hordeLevel === null) {
+    // Scored, so nothing is left to resume. A Horde run or a boss rush never wrote a
+    // snapshot, and must not wipe the campaign run that may be waiting behind it.
+    if (this.hordeLevel === null && this.bossRushStage === null) {
       clearSuspendedRun();
       this.suspended = null;
     }
@@ -1538,25 +1719,36 @@ export class Game {
           kills: this.tracker.totalKills,
         })
       : false;
+    const bossRush =
+      this.bossRushStage !== null ? { defeated: this.bossRushDefeated, total: BOSS_RUSH_STAGES.length } : undefined;
+    this.bossRushNewRecord = bossRush
+      ? this.meta.recordBossRushResult(bossRush.defeated, Math.round(this.tracker.elapsed))
+      : false;
     // Any campaign victory climbs the ladder, a daily's included — the first one
     // is what opens it.
     this.ascensionOpened =
-      !horde && this.tracker.outcome === 'victory' ? this.meta.recordAscensionVictory(this.ascension.level) : null;
-    this.earnedTrials = this.meta.recordRun(this.tracker, earned, { daily: this.isDailyRun, horde });
+      !horde && !bossRush && this.tracker.outcome === 'victory'
+        ? this.meta.recordAscensionVictory(this.ascension.level)
+        : null;
+    this.earnedTrials = this.meta.recordRun(this.tracker, earned, { daily: this.isDailyRun, horde, bossRush });
     this.reportRunEnd(earned);
     // The second helping is offered for what the run actually banked, and only where
     // an ad can be delivered: a button that can't keep its promise is not offered.
     this.doubleSouls =
       earned > 0 && !this.cinema.active && this.ads.isRewardedAdAvailable() ? 'offer' : 'none';
     if (this.doubleSouls === 'offer') this.analytics.design(['ad', 'double_souls', 'offered']);
-    // A daily may go on the board — the player's choice, one tap on the results.
+    // A daily or an endless stand may go on the board — the player's choice, one
+    // tap on the results.
     this.boardSubmitted = null;
+    this.boardMode = this.hordeEndless ? 'horde' : 'daily';
+    const boardable = this.isDailyRun || (this.hordeEndless && this.hordeElapsed >= 5);
     this.boardSubmit = {
-      phase: this.isDailyRun && !this.cinema.active && leaderboardAvailable() ? 'offer' : 'none',
+      phase: boardable && !this.cinema.active && leaderboardAvailable() ? 'offer' : 'none',
       rank: null,
       total: 0,
     };
     this.resultsView.scroll = 0;
+    this.resultsView.expanded = false;
     this.state = 'results';
   }
 
@@ -1576,11 +1768,17 @@ export class Game {
     }
     // Score: rooms cleared for the campaign, seconds survived for Horde — the one
     // number that says how far this attempt got.
-    const score = this.hordeLevel !== null ? Math.floor(this.hordeElapsed) : this.tracker.roomsCleared;
+    const score =
+      this.hordeLevel !== null
+        ? Math.floor(this.hordeElapsed)
+        : this.bossRushStage !== null
+          ? this.bossRushDefeated
+          : this.tracker.roomsCleared;
     a.progression(status, this.runProgress, score);
     a.design(['run', 'end', this.runMode, outcome], Math.round(this.tracker.elapsed));
     if (outcome === 'death') a.design(['run', 'killer', this.runMode, this.tracker.killerId || 'unknown']);
-    if (this.hordeLevel !== null) a.design(['horde', 'wave', `level${this.hordeLevel}`], this.hordeWaveNumber);
+    if (this.hordeLevel !== null) a.design(['horde', 'wave', this.runProgress[1]!], this.hordeWaveNumber);
+    if (this.bossRushStage !== null) a.design(['bossrush', 'defeated'], this.bossRushDefeated);
     a.resource('source', 'souls', soulsEarned, 'run', this.runMode);
     for (const trial of this.earnedTrials) a.design(['trial', trial.id]);
     // Real players' hardware, which is the thing the two dev machines can't show.
@@ -1627,19 +1825,21 @@ export class Game {
     // no draw — and the next one simply sees a longer delta. The simulation steps
     // at a fixed rate from real time, so a capped game plays identically, it just
     // draws less. 30 is the player's choice for a phone that runs hot; 60 always
-    // applies in the phone shells, where a 90–120 Hz screen would otherwise have the
-    // game draw twice as often as anyone can tell, on battery. The browser on a
-    // high-refresh desktop monitor is left alone. A few ms of slack absorb the jitter
-    // in when the display actually fires.
+    // applies in the phone shells, to keep a 120 Hz screen from draining the battery.
+    // The browser on a high-refresh desktop monitor is left alone. Which refreshes a
+    // cap can actually land on depends on the display — that is `FramePacer`'s job.
     const cap = this.meta.settings.frameCap === 30 ? 30 : Capacitor.isNativePlatform() ? 60 : 0;
-    if (!forced && cap > 0 && !this.cinema.active && nowMs - this.lastFrameMs < 1000 / cap - 3) {
+    if (!forced && !this.pacer.shouldDraw(nowMs, this.cinema.active ? 0 : cap)) {
       requestAnimationFrame(this.frame);
       return;
     }
     const rawDelta = (nowMs - this.lastFrameMs) / 1000;
     this.lastFrameMs = nowMs;
-    // Clamp so an alt-tab doesn't fast-forward the simulation.
-    const delta = Math.min(0.25, rawDelta) * this.cinema.timeScale;
+    // Clamp so an alt-tab doesn't fast-forward the simulation — and never below
+    // zero: a timestamp from behind the last one (a hand-stepped frame ran ahead of
+    // the real clock) would otherwise drive the step accumulator negative and freeze
+    // the fight for as long as it took to climb back.
+    const delta = clamp(rawDelta, 0, 0.25) * this.cinema.timeScale;
 
     const started = performance.now();
 
@@ -1728,6 +1928,9 @@ export class Game {
     } else if (this.state !== 'pause' && this.state !== 'settings') {
       this.suspendWrittenOnMap = false;
     }
+    // A press left over from before a card pick or a pause would otherwise fire on the
+    // first step back, long after the player meant it.
+    if (this.state !== 'playing' && this.state !== 'hordePlaying') this.actions.clear();
 
     switch (this.state) {
       case 'menu':
@@ -1761,6 +1964,7 @@ export class Game {
         return;
 
       case 'cards':
+      case 'trophy':
       case 'mutation':
       case 'pause':
       case 'results':
@@ -1784,6 +1988,10 @@ export class Game {
       this.pauseReturnState = this.state;
       this.state = 'pause';
       return;
+    }
+
+    for (const action of SIMULATION_ACTIONS) {
+      if (this.input.wasPressed(action)) this.actions.press(action);
     }
 
     // Captured up front: `step()` can change `this.state` itself (death, a level
@@ -1833,12 +2041,22 @@ export class Game {
     this.ambience.update(tension, danger, boss);
   }
 
+  /** How far the picture is behind the last step. Holds still along with a paused fight. */
+  private get stepRemainder(): number {
+    return stepRemainder(this.accumulator, FIXED_STEP);
+  }
+
   /** One fixed simulation tick. */
   private step(dt: number): void {
     const world = this.world;
 
+    // Before hit-stop, so that a frozen step has nothing left to draw its way across.
+    world.beginStep();
+    this.camera.beginStep();
+
     // Hit-stop freezes the simulation for a few frames on heavy hits.
     const simDt = this.camera.consumeHitStop(dt);
+    world.stepSeconds = simDt;
     if (simDt <= 0) return;
 
     if (this.cinema.immortal && this.monster.alive) this.monster.hp = this.monster.maxHp;
@@ -1847,7 +2065,11 @@ export class Game {
     this.tracker.tick(simDt);
     world.rebuildGrid();
 
-    this.monster.handleInput(this.input, world, simDt);
+    this.monster.handleInput(this.input, this.actions, world, simDt);
+    // Real seconds, so a boss kill's slow motion doesn't stretch the buffer — but only
+    // for steps that ran: hit-stop holds the cooldown a press is waiting on, and must
+    // hold the press with it.
+    this.actions.age(simDt / this.bossKillTimeScale());
     this.monster.update(simDt, world);
 
     for (const human of world.humans) {
@@ -2098,6 +2320,24 @@ export class Game {
     const tier = hordeDifficultyTier(this.hordeElapsed, level);
     this.roomIndex = Math.floor(tier);
 
+    this.hordeEvents.update(dt, {
+      world: this.world,
+      rng: this.runRng,
+      tier,
+      buildingHpScale: 1 + this.roomIndex * BUILDING_HP_SCALE_PER_ROOM_INDEX,
+      gates: this.hordeSpawnPoints,
+      spawnFlank: (gates, sizeScale) => {
+        const spawns = rollHordeWave(this.hordeElapsed, this.hordeWaveNumber, level, gates, this.runRng, sizeScale);
+        this.spawnHumans(spawns, tier, true);
+        this.sound.bossSpawn(this.monster);
+      },
+      rewardConvoy: (souls, heal) => {
+        this.monster.gainSouls(souls, this.world);
+        this.monster.heal(this.monster.maxHp * heal, this.world, t('hordeEvent.convoy.name'));
+        this.sound.roomCleared();
+      },
+    });
+
     this.hordeSpawnTimer -= dt;
     // A beat of warning before a wave actually lands — it can now arrive from any
     // edge of the arena, so a pulse on the HUD counter (see `drawHud`) plus the
@@ -2107,13 +2347,15 @@ export class Game {
       this.hordeWarningElite = isEliteWave(this.hordeWaveNumber);
     }
     if (this.hordeSpawnTimer <= 0) {
-      this.hordeSpawnTimer += HORDE_WAVE_CONFIG.spawnIntervalSeconds;
+      this.hordeSpawnTimer += this.hordeWaveInterval();
       this.hordeWarning = false;
       const elite = this.hordeWarningElite;
       this.hordeWarningElite = false;
       const spawns = rollHordeWave(this.hordeElapsed, this.hordeWaveNumber, level, this.hordeSpawnPoints, this.runRng);
       this.hordeWaveNumber++;
-      this.spawnHumans(spawns, tier, true);
+      const spawned = this.spawnHumans(spawns, tier, true);
+      // A new elite wave's champions replace any the last one left standing.
+      if (elite) this.hordeChampions = spawned.filter((_, i) => spawns[i]!.champion === true);
       this.camera.shake(elite ? 9 : 5);
       // Same "this one is different" horn the campaign's reinforcement wave uses —
       // exactly the read a fresh wave needs here too.
@@ -2125,10 +2367,56 @@ export class Game {
       return;
     }
 
+    // An elite wave's champions all down: the Horde pays in trophies.
+    if (this.hordeChampions.length > 0 && this.hordeChampions.every((h) => !h.alive)) {
+      this.hordeChampions = [];
+      if (this.offerTrophies()) return;
+    }
+
     if (this.hordeElapsed >= this.hordeTargetSeconds) {
       this.tracker.outcome = 'victory';
       this.finishRun();
     }
+  }
+
+  /** Seconds between waves — stretched by every `horde-slow-bell` taken. */
+  private hordeWaveInterval(): number {
+    const bells = this.skillPool.takenCount('horde-slow-bell');
+    return HORDE_WAVE_CONFIG.spawnIntervalSeconds * Math.pow(SLOW_BELL_INTERVAL_SCALE, bells);
+  }
+
+  /** Open a trophy choice. Returns false if there was nothing to offer. */
+  private offerTrophies(): boolean {
+    this.pendingTrophies = drawTrophies(this.runRng, (id) => this.skillPool.takenCount(id), HORDE_TROPHY_CONFIG.choices);
+    if (this.pendingTrophies.length === 0) return false;
+    this.sound.levelUp();
+    this.state = 'trophy';
+    return true;
+  }
+
+  private drawTrophyScreen(): void {
+    const result = drawCardSelect(this.ui, this.input, this.pendingTrophies, {
+      title: t('trophy.title'),
+      subtitle: t('trophy.subtitle'),
+      rerollCost: 0,
+      souls: this.monster.souls,
+      canReroll: false,
+      stats: this.monster.stats,
+    });
+    if (result.picked < 0) return;
+    const trophy = this.pendingTrophies[result.picked];
+    if (!trophy) return;
+
+    this.sound.cardPick();
+    this.skillPool.acquire(trophy, this.monster.stats);
+    this.tracker.recordSkill(trophy.id, trophy.name, trophy.rarity);
+    this.analytics.design(['horde', 'trophy', trophy.id]);
+    if (trophy.id === 'horde-second-breath') {
+      this.monster.heal(this.monster.maxHp * SECOND_BREATH_HEAL, this.world, trophy.name);
+    }
+    this.monster.syncMaxHp(true);
+    this.pendingTrophies = [];
+    this.state = 'hordePlaying';
   }
 
   // ---- draw ----------------------------------------------------------------
@@ -2181,6 +2469,7 @@ export class Game {
       if (action === 'resume') this.resumeRun();
       if (action === 'daily') this.beginRun(dailySeed(), true);
       if (action === 'horde') this.state = 'hordeMenu';
+      if (action === 'bossRush') this.beginBossRush();
       if (action === 'ascension') {
         this.ascensionView.scroll = 0;
         this.state = 'ascension';
@@ -2229,7 +2518,8 @@ export class Game {
       drawMenuBackdrop(this.ui, this.menuTime);
       const result = drawHordeMenu(this.ui, this.input, this.meta, this.hordeMenuView);
       if (result.back) this.state = 'menu';
-      if (result.play >= 1) this.beginHordeRun(result.play);
+      if (result.board) this.openBoard('hordeMenu', hordeWeekKey(), null, 'horde');
+      else if (result.play >= 0) this.beginHordeRun(result.play);
       this.applyCursor();
       return;
     }
@@ -2241,7 +2531,7 @@ export class Game {
         drawMenuBackdrop(this.ui, this.menuTime);
       } else {
         const behind = this.currentPlan;
-        if (behind) this.renderer.drawWorld(this.world, this.camera, behind.exit, this.exitReady);
+        if (behind) this.renderer.drawWorld(this.world, this.camera, behind.exit, this.exitReady, this.stepRemainder);
       }
 
       if (drawSettings(this.ui, this.input, this.meta, this.settingsView) === 'back') {
@@ -2253,7 +2543,7 @@ export class Game {
 
     if (this.state === 'board') {
       drawMenuBackdrop(this.ui, this.menuTime);
-      if (drawBoard(this.ui, this.input, this.boardView, this.boardDay) === 'back') this.state = this.boardReturn;
+      if (drawBoard(this.ui, this.input, this.boardView, this.boardDay, this.boardMode) === 'back') this.state = this.boardReturn;
       this.applyCursor();
       return;
     }
@@ -2293,7 +2583,7 @@ export class Game {
     // the modal screens below must still run in that case.
     const plan = this.currentPlan;
     if (plan) {
-      this.renderer.drawWorld(this.world, this.camera, plan.exit, this.exitReady);
+      this.renderer.drawWorld(this.world, this.camera, plan.exit, this.exitReady, this.stepRemainder);
 
       const boss = this.world.humans.find((h) => h.alive && h.archetype.role === 'boss');
 
@@ -2318,11 +2608,18 @@ export class Game {
           this.hordeLevel !== null
             ? {
                 elapsed: this.hordeElapsed,
-                target: this.hordeTargetSeconds,
+                // Endless: no target, so the bar counts down to the next wave instead.
+                target: this.hordeEndless ? 0 : this.hordeTargetSeconds,
                 wave: this.hordeWaveNumber,
                 warning: this.hordeWarning,
                 elite: this.hordeWarningElite,
+                nextWave: 1 - clamp(this.hordeSpawnTimer / this.hordeWaveInterval(), 0, 1),
+                objective: this.hordeEvents.objective(),
               }
+            : undefined,
+        progressLabel:
+          this.bossRushStage !== null
+            ? t('bossRush.progress', { i: this.bossRushStage + 1, n: BOSS_RUSH_STAGES.length })
             : undefined,
       });
 
@@ -2350,6 +2647,10 @@ export class Game {
 
       case 'cards':
         this.drawCardScreen();
+        break;
+
+      case 'trophy':
+        this.drawTrophyScreen();
         break;
 
       case 'mutation':
@@ -2399,15 +2700,29 @@ export class Game {
           earned: this.earnedTrials,
           horde:
             this.hordeLevel !== null
-              ? { level: this.hordeLevel, wave: this.hordeWaveNumber, newRecord: this.hordeNewRecord }
+              ? {
+                  level: this.hordeLevel,
+                  wave: this.hordeWaveNumber,
+                  newRecord: this.hordeNewRecord,
+                  endless: this.hordeEndless,
+                  seconds: this.hordeElapsed,
+                }
+              : undefined,
+          bossRush:
+            this.bossRushStage !== null
+              ? { defeated: this.bossRushDefeated, total: BOSS_RUSH_STAGES.length, newRecord: this.bossRushNewRecord }
               : undefined,
           ascension: { level: this.ascension.level, opened: this.ascensionOpened },
           doubleSouls: this.doubleSouls,
           quests: this.meta.lastQuestsCompleted,
           board: this.boardSubmit,
+          goal: nextGoal(this.meta.unlocked, this.meta.souls),
         }, this.resultsView);
-        if (action === 'submit' && (this.boardSubmit.phase === 'offer' || this.boardSubmit.phase === 'failed')) this.submitDaily();
-        if (action === 'board') this.openBoard('results', this.dailyDay, this.boardSubmitted);
+        if (action === 'submit' && (this.boardSubmit.phase === 'offer' || this.boardSubmit.phase === 'failed')) this.submitBoard();
+        if (action === 'board') {
+          const day = this.boardMode === 'horde' ? this.hordeBoardWeek : this.dailyDay;
+          this.openBoard('results', day, this.boardSubmitted, this.boardMode);
+        }
         if (action === 'double' && this.doubleSouls === 'offer') {
           this.doubleSouls = 'watching';
           this.analytics.ad('show', 'double_souls', this.ads.sdkName);
@@ -2422,7 +2737,8 @@ export class Game {
         // moves forward on a win (`recordHordeResult`), so a loss just gets
         // another go at the same rung.
         if (action === 'again') {
-          if (this.hordeLevel !== null) this.beginHordeRun(this.hordeLevel);
+          if (this.bossRushStage !== null) this.beginBossRush();
+          else if (this.hordeLevel !== null) this.beginHordeRun(this.hordeLevel);
           else if (this.isDailyRun) this.beginRun(dailySeed(), true);
           else this.beginRun();
         }
@@ -2448,6 +2764,19 @@ export class Game {
         if (reachable.length === 0) {
           this.tracker.outcome = 'victory';
           this.finishRun();
+          return;
+        }
+
+        // The run's very first stop is a choice of one: showing a map to pick the only
+        // node on it is a screen and a tap between "Hunt" and the first fight. Later
+        // acts keep theirs — the act title is a ceremony, and they follow a boss.
+        if (
+          this.currentNodeId === null &&
+          reachable.length === 1 &&
+          this.biome === 1 &&
+          this.biomeStartDepth === 0
+        ) {
+          this.enterNode(reachable[0]!.id);
           return;
         }
 
@@ -2569,6 +2898,13 @@ export class Game {
     // Several levels can be banked at once; keep drafting until they are spent.
     if (this.monster.pendingLevels > 0 && this.offerCards()) return;
 
+    // A draft opened going into a fight (the boss rush) goes back to that fight.
+    if (this.draftResumeState !== null) {
+      this.state = this.draftResumeState;
+      this.draftResumeState = null;
+      return;
+    }
+
     // Horde drafts mid-fight — there is no room to complete, just a wave clock to
     // unpause. The campaign only ever reaches this screen at the portal, with the
     // fight already over, so it resumes the room-completion sequence instead.
@@ -2607,19 +2943,37 @@ export class Game {
   }
 
   /** 'declined' is the player closing the ad early — not a failure to show one. */
-  /** Send the daily that just ended to the board. */
-  private submitDaily(): void {
+  /** The week an endless stand is ranked in — fixed at its end, so Monday can't move it. */
+  private hordeBoardWeek = '';
+
+  /** Send the daily or endless stand that just ended to its board. */
+  private submitBoard(): void {
     this.boardSubmit = { phase: 'sending', rank: null, total: 0 };
     const tr = this.tracker;
-    void submitRun({
-      day: this.dailyDay,
-      seed: tr.seed,
-      rooms: tr.roomsCleared,
-      kills: tr.totalKills,
-      seconds: Math.max(5, Math.round(tr.elapsed)),
-      victory: tr.outcome === 'victory',
-      species: this.meta.speciesId,
-    }).then((response) => {
+    if (this.boardMode === 'horde' && !this.hordeBoardWeek) this.hordeBoardWeek = hordeWeekKey();
+    const run =
+      this.boardMode === 'horde'
+        ? {
+            mode: 'horde' as const,
+            day: this.hordeBoardWeek,
+            seed: 0,
+            rooms: 0,
+            kills: tr.totalKills,
+            seconds: Math.max(5, Math.floor(this.hordeElapsed)),
+            victory: false,
+            species: this.meta.speciesId,
+            wave: this.hordeWaveNumber,
+          }
+        : {
+            day: this.dailyDay,
+            seed: tr.seed,
+            rooms: tr.roomsCleared,
+            kills: tr.totalKills,
+            seconds: Math.max(5, Math.round(tr.elapsed)),
+            victory: tr.outcome === 'victory',
+            species: this.meta.speciesId,
+          };
+    void submitRun(run).then((response) => {
       if (this.state !== 'results' || this.boardSubmit.phase !== 'sending') return;
       this.boardSubmitted = response;
       this.boardSubmit = response
@@ -2629,10 +2983,11 @@ export class Game {
     });
   }
 
-  /** Show a day's board, from data already in hand or fetched now. */
-  private openBoard(from: GameState, day: string, data: BoardResponse | null = null): void {
+  /** Show a day's (or an endless week's) board, from data already in hand or fetched now. */
+  private openBoard(from: GameState, day: string, data: BoardResponse | null = null, mode: BoardMode = 'daily'): void {
     Object.assign(this.boardView, newBoardView());
     this.boardDay = day;
+    this.boardMode = mode;
     this.boardReturn = from;
     this.state = 'board';
     if (data) {
@@ -2791,7 +3146,6 @@ export class Game {
    */
   startReelsScene(biome: 1 | 2 | 3, depth: number): void {
     this.resetRunState((Math.random() * 0xffffffff) >>> 0, false);
-    this.hordeLevel = null;
     this.generateBiome(biome, (biome - 1) * BIOME_ROOMS, TOTAL_DEPTHS);
     const wanted = clamp(Math.round(depth), 0, BIOME_ROOMS - 1);
     const nodeId = this.runMap.byDepth[wanted]?.find((id) => isArenaNode(this.runMap.nodes[id]!.kind));
@@ -2818,7 +3172,7 @@ export class Game {
       const card = this.skillPool.draw(1, { taken: new Map(), stats: this.monster.stats, depth: this.roomIndex })[0];
       if (card) this.skillPool.acquire(card, this.monster.stats);
     }
-    const offered = drawMutations(this.runRng, this.monster.mutations, this.monster.stats, mutations, this.meta);
+    const offered = drawMutations(this.runRng, this.monster.mutations, this.monster.stats, mutations, this.contentGate);
     for (const mutation of offered) this.monster.applyMutation(mutation, this.world);
     this.monster.syncMaxHp(true);
   }
@@ -2829,12 +3183,19 @@ export class Game {
   }
 
   /**
-   * The statistics question is still open: asked on the title screen, before the
-   * first run, and only in a build that has somewhere to send statistics. Reels
-   * mode skips it — the take would open on a dialog.
+   * The statistics question is still open: asked on the title screen once the first
+   * run is over, and only in a build that has somewhere to send statistics. Asking
+   * before anyone has played puts a privacy dialog in front of the game itself; after
+   * a run the player knows what they would be helping with. Until then events are
+   * held in memory (see `Consent`). Reels mode skips it — the take would open on a dialog.
    */
   private get needsConsent(): boolean {
-    return this.analytics.configured && !this.meta.settings.analyticsAsked && !this.cinema.active;
+    return (
+      this.analytics.configured &&
+      !this.meta.settings.analyticsAsked &&
+      this.meta.lifetime.runs >= 1 &&
+      !this.cinema.active
+    );
   }
 
   /** Exposed for the boot screen. */
@@ -2927,6 +3288,21 @@ export class Game {
     return this.tracker.seed;
   }
 
+  /** Dev: start a boss rush, optionally at a later stage with the levels it would have paid. */
+  debugStartBossRush(stage = 0): void {
+    this.beginBossRush(clamp(Math.round(stage), 0, BOSS_RUSH_STAGES.length - 1));
+  }
+
+  /** Dev: announce a Horde arena event now. */
+  debugHordeEvent(kind?: HordeEventKind): void {
+    if (this.hordeLevel !== null) this.hordeEvents.forceNext(kind);
+  }
+
+  /** Dev: open a Horde trophy choice now. */
+  debugOfferTrophies(): boolean {
+    return this.hordeLevel !== null && this.offerTrophies();
+  }
+
   /**
    * Dev: jump straight into a Horde run, bypassing the menu and level-select —
    * the robust equivalent of clicking through for a mode with no map to click
@@ -2942,7 +3318,7 @@ export class Game {
    * so a test can score a survival without hand-stepping twelve minutes of waves.
    */
   debugSkipHordeClock(secondsLeft = 1): void {
-    if (this.hordeLevel === null) return;
+    if (this.hordeLevel === null || this.hordeEndless) return;
     this.hordeElapsed = Math.max(this.hordeElapsed, this.hordeTargetSeconds - secondsLeft);
     // The waves come with the clock: wave size grows with the wave count, so a clock
     // wound forward on wave 1 would only ever show the opening trickle.
@@ -3043,7 +3419,7 @@ export class Game {
       this.monster.mutations,
       this.monster.stats,
       3,
-      this.meta,
+      this.contentGate,
     );
     if (this.pendingMutations.length > 0) this.state = 'mutation';
   }
@@ -3081,6 +3457,12 @@ export class Game {
       hordeElapsed: Number(this.hordeElapsed.toFixed(1)),
       hordeTargetSeconds: this.hordeTargetSeconds,
       hordeWaveNumber: this.hordeWaveNumber,
+      hordeEvent: this.hordeEvents.active,
+      hordeEventLog: this.hordeEvents.log,
+      convoyCarts: this.hordeEvents.convoyCarts.length,
+      hordeChampions: this.hordeChampions.filter((h) => h.alive).length,
+      bossRushStage: this.bossRushStage,
+      bossRushDefeated: this.bossRushDefeated,
       humansAlive: this.world ? this.world.livingHumans : 0,
       humansTotal: this.humansAtRoomStart,
       hp: this.monster ? Math.round(this.monster.hp) : 0,

@@ -169,13 +169,18 @@ export class ParticleSystem {
     this.count = alive;
   }
 
-  draw(ctx: CanvasRenderingContext2D, view: Rect): void {
+  /** @param lag seconds the picture is behind the simulation — see `render/motion` */
+  draw(ctx: CanvasRenderingContext2D, view: Rect, lag = 0): void {
     let currentComposite: GlobalCompositeOperation = 'source-over';
     ctx.globalCompositeOperation = 'source-over';
 
     for (const p of this.pool) {
       if (p.life <= 0) continue;
-      if (p.x < view.x || p.x > view.x + view.w || p.y < view.y || p.y > view.y + view.h) continue;
+      // Back along its own velocity rather than from a remembered position: over a
+      // fraction of one step the two are the same, and the pool stays as small as it is.
+      const x = p.x - p.vx * lag;
+      const y = p.y - p.vy * lag;
+      if (x < view.x || x > view.x + view.w || y < view.y || y > view.y + view.h) continue;
 
       const t = clamp(p.life / p.maxLife, 0, 1);
       const wanted: GlobalCompositeOperation = p.additive ? 'lighter' : 'source-over';
@@ -193,13 +198,13 @@ export class ParticleSystem {
           ctx.strokeStyle = p.color;
           ctx.lineWidth = Math.max(1, 5 * t);
           ctx.beginPath();
-          ctx.arc(p.x, p.y, r, 0, TAU);
+          ctx.arc(x, y, r, 0, TAU);
           ctx.stroke();
           break;
         }
         case 'shard': {
           ctx.save();
-          ctx.translate(p.x, p.y);
+          ctx.translate(x, y);
           ctx.rotate(p.rotation);
           const s = p.size * t;
           ctx.beginPath();
@@ -220,19 +225,19 @@ export class ParticleSystem {
             ctx.strokeStyle = p.color;
             ctx.lineWidth = p.size * t;
             ctx.beginPath();
-            ctx.moveTo(p.x, p.y);
-            ctx.lineTo(p.x - nx * len, p.y - ny * len);
+            ctx.moveTo(x, y);
+            ctx.lineTo(x - nx * len, y - ny * len);
             ctx.stroke();
           } else {
             ctx.beginPath();
-            ctx.arc(p.x, p.y, p.size * t * 0.6, 0, TAU);
+            ctx.arc(x, y, p.size * t * 0.6, 0, TAU);
             ctx.fill();
           }
           break;
         }
         case 'smoke': {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size * (2 - t), 0, TAU);
+          ctx.arc(x, y, p.size * (2 - t), 0, TAU);
           ctx.fill();
           break;
         }
@@ -240,7 +245,7 @@ export class ParticleSystem {
         case 'blob':
         default: {
           ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size * t, 0, TAU);
+          ctx.arc(x, y, p.size * t, 0, TAU);
           ctx.fill();
           break;
         }
@@ -353,12 +358,15 @@ export class FloatingTextSystem {
     }
   }
 
-  draw(ctx: CanvasRenderingContext2D, view: Rect): void {
+  /** @param lag seconds the picture is behind the simulation — see `render/motion` */
+  draw(ctx: CanvasRenderingContext2D, view: Rect, lag = 0): void {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
     for (const t of this.items) {
-      if (t.x < view.x || t.x > view.x + view.w || t.y < view.y || t.y > view.y + view.h) continue;
+      const x = t.x - t.vx * lag;
+      const y = t.y - t.vy * lag;
+      if (x < view.x || x > view.x + view.w || y < view.y || y > view.y + view.h) continue;
 
       const k = t.life / t.maxLife;
       // Overshoot scale on spawn, then settle — makes crits feel like they land.
@@ -369,9 +377,9 @@ export class FloatingTextSystem {
       ctx.font = `bold ${(t.size * pop).toFixed(1)}px "Georgia", serif`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      ctx.strokeText(t.text, t.x, t.y);
+      ctx.strokeText(t.text, x, y);
       ctx.fillStyle = t.color;
-      ctx.fillText(t.text, t.x, t.y);
+      ctx.fillText(t.text, x, y);
     }
 
     ctx.globalAlpha = 1;
@@ -412,13 +420,27 @@ export class DecalLayer {
   private readonly decals: Decal[] = [];
   private readonly maxDecals = 900;
 
-  /** Rendered once into an offscreen canvas and only redrawn when new decals land. */
+  /**
+   * Painted into an offscreen canvas as they land. A new splat is drawn on top of
+   * what is already there; the whole layer is repainted only when the arena changes.
+   * A late-room massacre used to repaint all 900 marks for every drop of blood —
+   * 2.5–2.9 ms a frame, a sixth of the budget, spent on the floor.
+   */
   private cache: HTMLCanvasElement | null = null;
   private cacheDirty = true;
   private cacheOrigin = { x: 0, y: 0 };
+  /** `decals[0..painted)` are already in the cache. */
+  private painted = 0;
+  /** Marks painted since the layer was created, for tests and the frame-cost readout. */
+  paintedTotal = 0;
 
   add(x: number, y: number, radius: number, color: string, kind: number, alpha = 0.5): void {
-    if (this.decals.length >= this.maxDecals) this.decals.shift();
+    // The oldest mark leaves the record, not the ground: it is already painted, and a
+    // razed village does not tidy itself. The record only matters for a repaint.
+    if (this.decals.length >= this.maxDecals) {
+      this.decals.shift();
+      this.painted = Math.max(0, this.painted - 1);
+    }
     this.decals.push({
       x,
       y,
@@ -429,7 +451,6 @@ export class DecalLayer {
       kind,
       seed: cosmeticRng.next() * 1000,
     });
-    this.cacheDirty = true;
   }
 
   splatter(x: number, y: number, amount: number, color = '#5c1015'): void {
@@ -462,16 +483,24 @@ export class DecalLayer {
     this.cacheDirty = true;
   }
 
-  private rebuildCache(): void {
+  /** Paint the marks the cache doesn't have yet — all of them after a repaint. */
+  private paintPending(): void {
     if (!this.cache) return;
     const ctx = this.cache.getContext('2d');
     if (!ctx) return;
 
-    ctx.clearRect(0, 0, this.cache.width, this.cache.height);
+    if (this.cacheDirty) {
+      ctx.clearRect(0, 0, this.cache.width, this.cache.height);
+      this.painted = 0;
+      this.cacheDirty = false;
+    }
+    if (this.painted >= this.decals.length) return;
+
     ctx.save();
     ctx.translate(-this.cacheOrigin.x, -this.cacheOrigin.y);
 
-    for (const d of this.decals) {
+    for (let i = this.painted; i < this.decals.length; i++) {
+      const d = this.decals[i]!;
       ctx.globalAlpha = d.alpha;
       ctx.fillStyle = d.color;
       ctx.save();
@@ -511,12 +540,13 @@ export class DecalLayer {
 
     ctx.restore();
     ctx.globalAlpha = 1;
-    this.cacheDirty = false;
+    this.paintedTotal += this.decals.length - this.painted;
+    this.painted = this.decals.length;
   }
 
   draw(ctx: CanvasRenderingContext2D, view: Rect): void {
     if (!this.cache) return;
-    if (this.cacheDirty) this.rebuildCache();
+    this.paintPending();
     blitVisible(ctx, this.cache, this.cacheOrigin, view);
   }
 

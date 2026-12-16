@@ -33,7 +33,49 @@ export interface HudState {
   touchActive: boolean;
   /** Present only for a Horde run — replaces the room-progress readout with a
    *  survival countdown and wave counter. */
-  survival?: { elapsed: number; target: number; wave: number; warning: boolean; elite: boolean };
+  survival?: SurvivalHud;
+  /** Replaces "room i / n" — the boss rush counts bosses instead. */
+  progressLabel?: string;
+}
+
+export interface SurvivalHud {
+  elapsed: number;
+  /** Seconds to survive; 0 for the endless arena, which shows time survived instead. */
+  target: number;
+  wave: number;
+  warning: boolean;
+  elite: boolean;
+  /** 0..1 towards the next wave — the endless arena's bar, having no target to fill. */
+  nextWave?: number;
+  /** An arena event announced or running. */
+  objective?: { label: string; incoming: boolean } | null;
+}
+
+/** The survival bar's fill: the clock against the target, or the next wave when endless. */
+function survivalFraction(survival: SurvivalHud): number {
+  if (survival.target > 0) return clamp(survival.elapsed / survival.target, 0, 1);
+  return clamp(survival.nextWave ?? 0, 0, 1);
+}
+
+/** "3:09 left", or "survived 14:02" in the endless arena. */
+function survivalClock(survival: SurvivalHud): string {
+  if (survival.target > 0) return t('horde.timeLeft', { time: formatTime(Math.max(0, survival.target - survival.elapsed)) });
+  return t('horde.survived', { time: formatTime(survival.elapsed) });
+}
+
+/** The arena event line, pulsing while it is only announced. */
+function drawObjective(ui: Ui, objective: NonNullable<SurvivalHud['objective']>, x: number, y: number, size: number, time: number): void {
+  ui.fittedText(objective.label.toUpperCase(), x, y, {
+    size,
+    color: objective.incoming ? PALETTE.bloodBright : '#e0b35a',
+    align: 'center',
+    baseline: 'middle',
+    bold: true,
+    letterSpacing: 1,
+    outline: true,
+    alpha: objective.incoming ? 0.55 + 0.45 * Math.sin(time * 12) : 1,
+    maxWidth: Math.min(ui.width - 32, 320),
+  });
 }
 
 /**
@@ -70,10 +112,13 @@ export function drawHud(ui: Ui, state: HudState): void {
 
   drawDash(ui, monster, state.touchActive);
   if (!state.touchActive) drawRage(ui, monster, state.rageKey ?? 'Q');
-  drawBoons(ui, state);
+  // Bottom centre is one stack: the boss bar on the floor, the temporary forms above
+  // it. They used to share a band, and a boss fight is exactly when both are up.
+  const lane = bottomLane(ui.width, state.touchActive);
+  if (state.bossName) drawBossBar(ui, state, lane);
+  const boonsTop = drawBoons(ui, state, lane, ui.height - lane.lift - (state.bossName ? BOSS_BAR_TOP + 4 : 52));
   drawBuild(ui, state);
-  if (state.bossName) drawBossBar(ui, state);
-  if (state.coach) drawCoach(ui, state.coach, state.touchActive);
+  if (state.coach) drawCoach(ui, state.coach, state.touchActive, Math.min(ui.height - 134, boonsTop - 8));
 }
 
 /**
@@ -133,6 +178,7 @@ function drawCompactCluster(ui: Ui, state: HudState): void {
         align: 'center',
         baseline: 'middle',
         bold: true,
+        outline: true,
       });
       if (status.stacks > 1) {
         ui.text(`${status.stacks}`, sx + 17, y + 17, {
@@ -166,6 +212,7 @@ function drawCompactCluster(ui: Ui, state: HudState): void {
     color: PALETTE.muted,
     baseline: 'middle',
     bold: true,
+    outline: true,
   });
   ui.swatch(ui.width / 2 + 4, y, '#9fd7ff', 4);
   ui.text(`${Math.floor(monster.souls)}`, ui.width - margin, y, {
@@ -174,6 +221,7 @@ function drawCompactCluster(ui: Ui, state: HudState): void {
     align: 'right',
     baseline: 'middle',
     bold: true,
+    outline: true,
   });
   y += 18;
 
@@ -197,29 +245,35 @@ function drawCompactCluster(ui: Ui, state: HudState): void {
       baseline: 'middle',
       letterSpacing: 1,
       ...waveCounterStyle(warning, elite, state.elapsed),
+      outline: true,
     });
     y += 14;
 
     const survivalW = Math.min(200, w);
-    const fraction = state.survival.target > 0 ? clamp(state.survival.elapsed / state.survival.target, 0, 1) : 0;
-    ui.bar(rect(ui.width / 2 - survivalW / 2, y, survivalW, 5), fraction, { color: PALETTE.blood, radius: 2 });
+    ui.bar(rect(ui.width / 2 - survivalW / 2, y, survivalW, 5), survivalFraction(state.survival), { color: PALETTE.blood, radius: 2 });
     y += 16;
 
-    const remaining = Math.max(0, state.survival.target - state.survival.elapsed);
-    ui.text(t('horde.timeLeft', { time: formatTime(remaining) }), ui.width / 2, y, {
+    ui.text(survivalClock(state.survival), ui.width / 2, y, {
       size: 11,
       color: PALETTE.muted,
       align: 'center',
       baseline: 'middle',
+      outline: true,
     });
     y += 18;
+
+    if (state.survival.objective) {
+      drawObjective(ui, state.survival.objective, ui.width / 2, y, 12, state.elapsed);
+      y += 18;
+    }
   } else {
-    ui.text(t('hud.roomProgress', { i: state.roomIndex + 1, n: state.totalRooms }), ui.width / 2, y, {
+    ui.text(state.progressLabel ?? t('hud.roomProgress', { i: state.roomIndex + 1, n: state.totalRooms }), ui.width / 2, y, {
       size: 10,
       color: PALETTE.muted,
       align: 'center',
       baseline: 'middle',
       letterSpacing: 1,
+      outline: true,
     });
     y += 14;
 
@@ -237,23 +291,21 @@ function drawCompactCluster(ui: Ui, state: HudState): void {
       align: 'center',
       baseline: 'middle',
       bold: state.cleared,
+      outline: true,
     });
     y += 18;
   }
 
-  // The run's headline numbers, condensed to one line rather than a four-row column.
-  const line = [
-    `${t('hud.killedShort')} ${tracker.totalKills}`,
-    formatTime(tracker.elapsed),
-    formatNumber(tracker.totalDamageDealt),
-    `${formatNumber(tracker.averageDps)} dps`,
-  ].join('   ·   ');
-  ui.fittedText(line, ui.width / 2, y, {
+  // Kills only: the one number a thumb-sized screen can show at a glance and that
+  // answers "am I making progress". Time, damage and DPS are a bookkeeper's figures,
+  // not something to read mid-fight — they live on the build sheet and the results.
+  ui.fittedText(`${t('hud.killedShort')} ${tracker.totalKills}`, ui.width / 2, y, {
     size: 10,
-    color: PALETTE.dim,
+    color: PALETTE.muted,
     align: 'center',
     baseline: 'middle',
     maxWidth: w,
+    outline: true,
   });
 
   if (monster.isFrenzied) {
@@ -264,6 +316,7 @@ function drawCompactCluster(ui: Ui, state: HudState): void {
       bold: true,
       letterSpacing: 1,
       baseline: 'middle',
+      outline: true,
     });
   }
 }
@@ -330,6 +383,7 @@ function drawHealthCluster(ui: Ui, state: HudState): void {
       color: '#a8caff',
       baseline: 'middle',
       bold: true,
+      outline: true,
     });
   }
 
@@ -350,6 +404,7 @@ function drawHealthCluster(ui: Ui, state: HudState): void {
       align: 'center',
       baseline: 'middle',
       bold: true,
+      outline: true,
     });
 
     if (status.stacks > 1) {
@@ -372,6 +427,7 @@ function drawHealthCluster(ui: Ui, state: HudState): void {
       bold: true,
       letterSpacing: 1.5,
       baseline: 'middle',
+      outline: true,
     });
   }
 }
@@ -404,12 +460,13 @@ function drawExperience(ui: Ui, state: HudState): void {
     color: PALETTE.muted,
     baseline: 'middle',
     bold: true,
+    outline: true,
   });
   ui.text(
     `${Math.floor(monster.xpIntoLevel)} / ${monster.xpForNextLevel}`,
     x + w,
     y + 20,
-    { size: 11, color: PALETTE.dim, align: 'right', baseline: 'middle' },
+    { size: 11, color: PALETTE.muted, align: 'right', baseline: 'middle', outline: true },
   );
 }
 
@@ -498,7 +555,8 @@ function drawProgress(ui: Ui, state: HudState): void {
   // wordier locale) can still reach past either at the narrow end of this layout's
   // range, so it shrinks to whatever room is actually free between them rather than
   // assuming a generous window.
-  const centerRoom = Math.max(80, ui.width - 136 - 340);
+  // The name is centred, so it gets twice the room on its tighter side.
+  const centerRoom = Math.max(120, 2 * Math.min(cx - 334, ui.width - 146 - cx));
   ui.fittedText(state.roomName.toUpperCase(), cx, 26, {
     size: 15,
     color: PALETTE.ink,
@@ -514,16 +572,17 @@ function drawProgress(ui: Ui, state: HudState): void {
     return;
   }
 
-  ui.text(t('hud.roomProgress', { i: state.roomIndex + 1, n: state.totalRooms }), cx, 46, {
+  ui.text(state.progressLabel ?? t('hud.roomProgress', { i: state.roomIndex + 1, n: state.totalRooms }), cx, 46, {
     size: 11,
     color: PALETTE.muted,
     align: 'center',
     baseline: 'middle',
     letterSpacing: 1.5,
+    outline: true,
   });
 
   // Remaining defenders.
-  const w = 240;
+  const w = Math.min(240, centerRoom);
   const barRect = rect(cx - w / 2, 58, w, 6);
   const fraction = state.humansTotal > 0 ? state.humansAlive / state.humansTotal : 0;
   ui.bar(barRect, fraction, { color: '#8b2a30', radius: 2 });
@@ -536,36 +595,34 @@ function drawProgress(ui: Ui, state: HudState): void {
     baseline: 'middle',
     bold: state.cleared,
     letterSpacing: state.cleared ? 1.5 : 0,
+    outline: true,
   });
 }
 
 /** Same slot `drawProgress` uses for room-progress — a countdown and wave count instead. */
-function drawSurvivalProgress(
-  ui: Ui,
-  survival: NonNullable<HudState['survival']>,
-  cx: number,
-  elapsedTime: number,
-): void {
+function drawSurvivalProgress(ui: Ui, survival: SurvivalHud, cx: number, elapsedTime: number): void {
   ui.text(waveCounterLabel(survival.wave, survival.warning, survival.elite), cx, 46, {
     size: 11,
     align: 'center',
     baseline: 'middle',
     letterSpacing: 1.5,
     ...waveCounterStyle(survival.warning, survival.elite, elapsedTime),
+    outline: true,
   });
 
   const w = 240;
   const barRect = rect(cx - w / 2, 58, w, 6);
-  const fraction = survival.target > 0 ? clamp(survival.elapsed / survival.target, 0, 1) : 0;
-  ui.bar(barRect, fraction, { color: PALETTE.blood, radius: 2 });
+  ui.bar(barRect, survivalFraction(survival), { color: PALETTE.blood, radius: 2 });
 
-  const remaining = Math.max(0, survival.target - survival.elapsed);
-  ui.text(t('horde.timeLeft', { time: formatTime(remaining) }), cx, 76, {
+  ui.text(survivalClock(survival), cx, 76, {
     size: 12,
     color: PALETTE.muted,
     align: 'center',
     baseline: 'middle',
+    outline: true,
   });
+
+  if (survival.objective) drawObjective(ui, survival.objective, cx, 98, 14, elapsedTime);
 }
 
 function drawResources(ui: Ui, state: HudState): void {
@@ -580,8 +637,9 @@ function drawResources(ui: Ui, state: HudState): void {
     align: 'right',
     baseline: 'middle',
     bold: true,
+    outline: true,
   });
-  ui.text(t('hud.soulsLabel'), x - 86, 26, { size: 12, color: PALETTE.muted, baseline: 'middle' });
+  ui.text(t('hud.soulsLabel'), x - 86, 26, { size: 12, color: PALETTE.muted, baseline: 'middle', outline: true });
 
   const rows: Array<[string, string]> = [
     [t('hud.killedShort'), `${tracker.totalKills}`],
@@ -592,13 +650,14 @@ function drawResources(ui: Ui, state: HudState): void {
 
   rows.forEach(([label, value], i) => {
     const y = 52 + i * 17;
-    ui.text(label, x - 78, y, { size: 11, color: PALETTE.dim, baseline: 'middle' });
+    ui.text(label, x - 78, y, { size: 11, color: PALETTE.muted, baseline: 'middle', outline: true });
     ui.text(value, x, y, {
       size: 12,
       color: PALETTE.muted,
       align: 'right',
       baseline: 'middle',
       bold: true,
+      outline: true,
     });
   });
 }
@@ -628,10 +687,11 @@ function drawRage(ui: Ui, monster: Monster, key: string): void {
 
   ui.text(ready ? t('hud.rageReady', { key }) : t('hud.rage'), x, y - 9, {
     size: 10,
-    color: ready || active ? '#ff8a6a' : PALETTE.dim,
+    color: ready || active ? '#ff8a6a' : PALETTE.muted,
     baseline: 'middle',
     bold: ready,
     letterSpacing: 1,
+    outline: true,
   });
 }
 
@@ -668,7 +728,7 @@ function drawDash(ui: Ui, monster: Monster, touchActive: boolean): void {
   // The DASH button already carries its own label on touch; a key that doesn't
   // exist on the device has nothing to hint at.
   if (!touchActive) {
-    ui.text(t('hint.dash'), x - 6, y + 22, { size: 11, color: PALETTE.dim, baseline: 'middle' });
+    ui.text(t('hint.dash'), x - 6, y + 22, { size: 11, color: PALETTE.muted, baseline: 'middle', outline: true });
   }
 }
 
@@ -679,22 +739,34 @@ function drawDash(ui: Ui, monster: Monster, touchActive: boolean): void {
  * time needs to be readable at a glance — the bar drains and the whole chip flashes
  * over the last three seconds.
  */
-function drawBoons(ui: Ui, state: HudState): void {
-  const boons = state.monster.activeBoons;
-  if (boons.length === 0) return;
+/**
+ * The bottom-centre lane the boss bar and the temporary forms share.
+ *
+ * It keeps clear of the corners — the Rage meter and the build grid on a keyboard,
+ * DASH and RAGE on glass (on either side, for the left-handed layout). Where the gap
+ * between them is too narrow to read, the lane takes the full width and rises over
+ * the corners instead: a phone in portrait has no room beside its buttons.
+ */
+export function bottomLane(width: number, touch: boolean): { width: number; lift: number } {
+  const between = width - (touch ? 2 * 188 : 2 * 170);
+  if (between >= 260) return { width: between, lift: 0 };
+  return { width: width - 32, lift: touch ? 104 : 40 };
+}
 
-  const gap = 8;
-  // Shrinks once boons.length would otherwise run the row past the screen edge —
-  // rare on a desktop window, routine on a phone where two temporary forms already
-  // fill the width.
-  const chipW = Math.max(84, Math.min(150, (ui.width - 32 - (boons.length - 1) * gap) / boons.length));
-  const chipH = 34;
-  const totalW = boons.length * chipW + (boons.length - 1) * gap;
-  const startX = (ui.width - totalW) / 2;
-  const y = ui.height - 86;
+/** Returns the top of what it drew — `bottom` itself when there is nothing to draw. */
+function drawBoons(ui: Ui, state: HudState, lane: { width: number }, bottom: number): number {
+  const boons = state.monster.activeBoons;
+  if (boons.length === 0) return bottom;
+
+  const { chipW, chipH, gap, perRow } = boonLayout(lane.width, boons.length);
+  const rows = Math.ceil(boons.length / perRow);
 
   boons.forEach((boon, i) => {
-    const x = startX + i * (chipW + gap);
+    // Rows stack upwards from `bottom`, each centred on its own.
+    const row = Math.floor(i / perRow);
+    const inRow = Math.min(perRow, boons.length - row * perRow);
+    const x = (ui.width - (inRow * chipW + (inRow - 1) * gap)) / 2 + (i % perRow) * (chipW + gap);
+    const y = bottom - chipH - (rows - 1 - row) * (chipH + gap);
     const fraction = clamp(boon.remaining / boon.total, 0, 1);
     const expiring = boon.remaining < 3;
     const flash = expiring ? 0.55 + 0.45 * Math.sin(state.elapsed * 12) : 1;
@@ -706,14 +778,15 @@ function drawBoons(ui: Ui, state: HudState): void {
       shadow: false,
     });
 
-    ui.fittedText(boon.def.name, x + chipW / 2, y + 12, {
+    // The name centres in what the seconds counter on the right leaves free.
+    ui.fittedText(boon.def.name, x + 8 + (chipW - 32) / 2, y + 12, {
       size: 12,
       color: boon.def.color,
       align: 'center',
       baseline: 'middle',
       bold: true,
       alpha: flash,
-      maxWidth: chipW - 28,
+      maxWidth: chipW - 32,
     });
 
     ui.bar(rect(x + 8, y + 22, chipW - 16, 5), fraction, {
@@ -725,12 +798,26 @@ function drawBoons(ui: Ui, state: HudState): void {
 
     ui.text(`${Math.ceil(boon.remaining)}`, x + chipW - 6, y + 12, {
       size: 11,
-      color: expiring ? PALETTE.bad : PALETTE.dim,
+      color: expiring ? PALETTE.bad : PALETTE.muted,
       align: 'right',
       baseline: 'middle',
       alpha: flash,
     });
   });
+
+  return bottom - rows * chipH - (rows - 1) * gap;
+}
+
+/**
+ * Chips shrink as forms pile up, down to the narrowest that still reads; past that
+ * they wrap onto another row instead of running off a phone's edge.
+ */
+export function boonLayout(room: number, count: number): { chipW: number; chipH: number; gap: number; perRow: number } {
+  const gap = 8;
+  const minW = 84;
+  const perRow = Math.max(1, Math.min(count, Math.floor((room + gap) / (minW + gap))));
+  const chipW = Math.max(minW, Math.min(150, (room - (perRow - 1) * gap) / perRow));
+  return { chipW, chipH: 34, gap, perRow };
 }
 
 function drawBuild(ui: Ui, state: HudState): void {
@@ -766,6 +853,7 @@ function drawBuild(ui: Ui, state: HudState): void {
       align: 'center',
       baseline: 'middle',
       bold: true,
+      outline: true,
     });
 
     if (entry.stacks > 1) {
@@ -787,9 +875,10 @@ function drawBuild(ui: Ui, state: HudState): void {
   if (!state.touchActive) {
     ui.text(t('hint.buildSheet'), right, bottom - rows * (size + gap) - 12, {
       size: 11,
-      color: PALETTE.dim,
+      color: PALETTE.muted,
       align: 'right',
       baseline: 'middle',
+      outline: true,
     });
   }
 }
@@ -850,10 +939,13 @@ function estimateWrappedHeight(
   return lines * lineHeight;
 }
 
-function drawBossBar(ui: Ui, state: HudState): void {
-  const w = Math.min(560, ui.width - 120);
+/** Height above the bottom edge of the top of the boss's name. */
+const BOSS_BAR_TOP = 96;
+
+function drawBossBar(ui: Ui, state: HudState, lane: { width: number; lift: number }): void {
+  const w = Math.min(560, lane.width);
   const x = (ui.width - w) / 2;
-  const y = ui.height - 74;
+  const y = ui.height - 74 - lane.lift;
 
   ui.fittedText(state.bossName!.toUpperCase(), ui.width / 2, y - 12, {
     size: 15,

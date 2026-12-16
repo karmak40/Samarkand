@@ -21,6 +21,9 @@ export abstract class Entity {
   y = 0;
   vx = 0;
   vy = 0;
+  /** Where this simulation step found it, for drawing between steps — see `render/motion`. */
+  stepFromX = Number.NaN;
+  stepFromY = Number.NaN;
   radius = 12;
   alive = true;
   faction: Faction = 'neutral';
@@ -33,6 +36,18 @@ export abstract class Entity {
 
   abstract update(dt: number, world: World): void;
   abstract draw(ctx: CanvasRenderingContext2D, world: World): void;
+
+  /** Remember the position the coming step starts from. */
+  beginStep(): void {
+    this.stepFromX = this.x;
+    this.stepFromY = this.y;
+  }
+
+  /** It was put somewhere rather than moved there: draw it where it is. */
+  resetMotion(): void {
+    this.stepFromX = Number.NaN;
+    this.stepFromY = Number.NaN;
+  }
 
   get speed(): number {
     return Math.hypot(this.vx, this.vy);

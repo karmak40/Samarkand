@@ -35,6 +35,24 @@ const CARD_PRICE: Record<Rarity, number> = {
 const RARITY_TIER: Record<Rarity, number> = { common: 0, rare: 1, epic: 2, legendary: 3 };
 
 /**
+ * The first rungs of the shop.
+ *
+ * Five-fold prices put the first purchase at 225 souls while an early run pays about
+ * 30 — seven or eight runs before the lair gave anything back, which is longer than
+ * many players stay. These four rares are priced as a ladder instead: the first is
+ * within reach of the second run, the next ones a couple of runs apart, and the whole
+ * ladder is about a dozen runs. They are the plain, readable picks (armour, frost,
+ * lifesteal, homing) — nothing that bends a build, so the late catalogue still has
+ * its weight. Everything not listed keeps its rarity's price.
+ */
+const EARLY_CARD_PRICE: Readonly<Record<string, number>> = {
+  'armor-shred': 60,
+  'frost-breath': 90,
+  devour: 120,
+  'hunting-instinct': 160,
+};
+
+/**
  * What a fresh profile can already use.
  *
  * The starting pool has to be a playable game on its own: every common, a handful of
@@ -80,7 +98,7 @@ export const UNLOCKS: readonly UnlockDef[] = [
       id: unlockKey('card', card.id),
       category: 'card' as const,
       refId: card.id,
-      price: CARD_PRICE[card.rarity],
+      price: EARLY_CARD_PRICE[card.id] ?? CARD_PRICE[card.rarity],
       tier: RARITY_TIER[card.rarity],
     }),
   ),

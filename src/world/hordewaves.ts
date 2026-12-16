@@ -4,6 +4,7 @@ import {
   ELITE_CHAMPIONS_EARLY,
   ELITE_CHAMPIONS_LATE,
   ELITE_CHAMPIONS_LATE_MIN_DEPTH,
+  HORDE_ENDLESS,
   HORDE_LEVELS,
   HORDE_WAVE_CONFIG,
 } from '../balance';
@@ -37,6 +38,8 @@ export function isEliteWave(waveNumber: number): boolean {
  * campaign's own tier scaling was tuned for.
  */
 export function hordeDifficultyTier(elapsedSeconds: number, level: number): number {
+  // The endless arena has its own, steeper climb — see `HORDE_ENDLESS`.
+  if (level === HORDE_ENDLESS.level) return HORDE_ENDLESS.startTier + (elapsedSeconds / 60) * HORDE_ENDLESS.tierPerMinute;
   const startTier = HORDE_LEVELS.find((l) => l.level === level)?.startTier ?? 0;
   return startTier + (elapsedSeconds / 60) * HORDE_WAVE_CONFIG.tierPerMinute;
 }
@@ -51,6 +54,8 @@ export function hordeDifficultyTier(elapsedSeconds: number, level: number): numb
  * Every `isEliteWave` wave also brings the campaign's elite-room champions
  * (knights, a priest — see `ELITE_CHAMPIONS_EARLY`/`LATE`) alongside a lighter
  * normal portion, the same mini-boss beat an elite battle node gives the campaign.
+ *
+ * `sizeScale` grows the normal portion — the flank event's outsized wave.
  */
 export function rollHordeWave(
   elapsedSeconds: number,
@@ -58,13 +63,15 @@ export function rollHordeWave(
   level: number,
   spawnPoints: readonly Vec2[],
   rng: RNG,
+  sizeScale = 1,
 ): PlannedSpawn[] {
   if (spawnPoints.length === 0) return [];
 
   const cfg = HORDE_WAVE_CONFIG;
   const tier = hordeDifficultyTier(elapsedSeconds, level);
   const elite = isEliteWave(waveNumber);
-  const size = elite ? Math.max(1, Math.round(waveSize(waveNumber) * cfg.eliteWaveNormalShare)) : waveSize(waveNumber);
+  const baseSize = Math.round(waveSize(waveNumber) * sizeScale);
+  const size = elite ? Math.max(1, Math.round(baseSize * cfg.eliteWaveNormalShare)) : baseSize;
 
   const available = (Object.keys(HUMAN_ARCHETYPES) as HumanId[]).filter((id) => {
     const a = HUMAN_ARCHETYPES[id];
@@ -75,9 +82,9 @@ export function rollHordeWave(
   let supportCount = 0;
   const spawns: PlannedSpawn[] = [];
 
-  const place = (id: HumanId): void => {
+  const place = (id: HumanId, champion = false): void => {
     const gate = spawnPoints[spawns.length % spawnPoints.length]!;
-    spawns.push({ id, x: gate.x + rng.range(-40, 40), y: gate.y + rng.range(-40, 40) });
+    spawns.push({ id, x: gate.x + rng.range(-40, 40), y: gate.y + rng.range(-40, 40), ...(champion ? { champion } : {}) });
   };
 
   if (available.length > 0) {
@@ -100,7 +107,7 @@ export function rollHordeWave(
     const champions = tier >= ELITE_CHAMPIONS_LATE_MIN_DEPTH ? ELITE_CHAMPIONS_LATE : ELITE_CHAMPIONS_EARLY;
     for (const id of champions) {
       const a = HUMAN_ARCHETYPES[id];
-      if (a.enabled && biomeEligible(a, 2)) place(id);
+      if (a.enabled && biomeEligible(a, 2)) place(id, true);
     }
   }
 

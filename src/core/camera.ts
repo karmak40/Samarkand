@@ -10,6 +10,19 @@ export class Camera {
   y = 0;
   zoom = 1;
 
+  /** Where this simulation step found it — see `render/motion`. */
+  stepFromX = Number.NaN;
+  stepFromY = Number.NaN;
+
+  /**
+   * Shift applied while a frame is being drawn, zero the rest of the time.
+   *
+   * The simulation asks the camera what is on screen, and its answer may not depend on
+   * how far between two steps some display happened to refresh.
+   */
+  private drawX = 0;
+  private drawY = 0;
+
   /** Viewport size in world units (updated by the renderer on resize). */
   viewW = 1280;
   viewH = 720;
@@ -32,6 +45,18 @@ export class Camera {
     this.x = x;
     this.y = y;
     this.clampToBounds();
+    this.stepFromX = Number.NaN;
+    this.stepFromY = Number.NaN;
+  }
+
+  beginStep(): void {
+    this.stepFromX = this.x;
+    this.stepFromY = this.y;
+  }
+
+  setDrawOffset(offset: Vec2): void {
+    this.drawX = offset.x;
+    this.drawY = offset.y;
   }
 
   /**
@@ -106,20 +131,20 @@ export class Camera {
   applyTransform(ctx: CanvasRenderingContext2D): void {
     ctx.translate(this.viewW / 2, this.viewH / 2);
     ctx.scale(this.zoom, this.zoom);
-    ctx.translate(-this.x + this.shakeX, -this.y + this.shakeY);
+    ctx.translate(-this.x - this.drawX + this.shakeX, -this.y - this.drawY + this.shakeY);
   }
 
   screenToWorld(sx: number, sy: number): Vec2 {
     return {
-      x: (sx - this.viewW / 2) / this.zoom + this.x - this.shakeX,
-      y: (sy - this.viewH / 2) / this.zoom + this.y - this.shakeY,
+      x: (sx - this.viewW / 2) / this.zoom + this.x + this.drawX - this.shakeX,
+      y: (sy - this.viewH / 2) / this.zoom + this.y + this.drawY - this.shakeY,
     };
   }
 
   worldToScreen(wx: number, wy: number): Vec2 {
     return {
-      x: (wx - this.x + this.shakeX) * this.zoom + this.viewW / 2,
-      y: (wy - this.y + this.shakeY) * this.zoom + this.viewH / 2,
+      x: (wx - this.x - this.drawX + this.shakeX) * this.zoom + this.viewW / 2,
+      y: (wy - this.y - this.drawY + this.shakeY) * this.zoom + this.viewH / 2,
     };
   }
 
@@ -127,6 +152,6 @@ export class Camera {
   visibleRect(padding = 128): Rect {
     const halfW = this.viewW / (2 * this.zoom) + padding;
     const halfH = this.viewH / (2 * this.zoom) + padding;
-    return { x: this.x - halfW, y: this.y - halfH, w: halfW * 2, h: halfH * 2 };
+    return { x: this.x + this.drawX - halfW, y: this.y + this.drawY - halfH, w: halfW * 2, h: halfH * 2 };
   }
 }

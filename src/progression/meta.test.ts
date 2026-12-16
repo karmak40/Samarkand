@@ -638,3 +638,53 @@ describe('skins', () => {
     expect(again.skinId).toBe('natural');
   });
 });
+
+describe('the endless arena and the boss rush', () => {
+  it('opens the endless arena with the first survived arena', () => {
+    const meta = new MetaProgress();
+    expect(meta.hordeEndlessOpen).toBe(false);
+    meta.recordHordeResult(1, survived);
+    expect(meta.hordeEndlessOpen).toBe(true);
+  });
+
+  it('keeps the endless record on its own, out of the ladder and its bests', () => {
+    const meta = new MetaProgress();
+    meta.recordHordeResult(0, { survived: false, seconds: 1500, wave: 130, kills: 2000 });
+    expect(meta.hordeLevelUnlocked).toBe(1);
+    expect(meta.hordeRecords[0]?.bestSeconds).toBe(1500);
+    expect(meta.hordeBest().seconds).toBe(0);
+    expect(new MetaProgress().hordeRecords[0]?.bestWave).toBe(130);
+  });
+
+  it('records the best rush, and a faster full clear as a record', () => {
+    const meta = new MetaProgress();
+    expect(meta.recordBossRushResult(3, 400)).toBe(false);
+    expect(meta.recordBossRushResult(2, 300)).toBe(false);
+    expect(meta.recordBossRushResult(7, 900)).toBe(true);
+    expect(meta.recordBossRushResult(7, 800)).toBe(true);
+    expect(meta.recordBossRushResult(7, 850)).toBe(false);
+    expect(new MetaProgress().bossRush).toEqual({ attempts: 5, bestDefeated: 7, fastestClear: 800 });
+  });
+
+  it('counts a rush as its own kind of run and pays only its own trial', () => {
+    const meta = new MetaProgress();
+    const earned = meta
+      .recordRun(finishedRun('victory', { elapsed: 600, totalKills: 300 }), 100, { bossRush: { defeated: 7, total: 7 } })
+      .map((a) => a.id);
+    expect(meta.lifetime.bossRushRuns).toBe(1);
+    expect(meta.lifetime.bossRushVictories).toBe(1);
+    expect(meta.lifetime.victories).toBe(0);
+    expect(earned).toContain('boss-parade');
+    for (const campaignOnly of ['first-victory', 'swift-end']) expect(earned).not.toContain(campaignOnly);
+  });
+
+  it('pays the endless trial for ten minutes on the endless arena only', () => {
+    const endless = new MetaProgress();
+    const earned = endless.recordRun(finishedRun('death', { elapsed: 610 }), 0, { horde: { level: 0, wave: 50 } });
+    expect(earned.map((a) => a.id)).toContain('horde-endless');
+
+    const ladder = new MetaProgress();
+    const notEarned = ladder.recordRun(finishedRun('death', { elapsed: 610 }), 0, { horde: { level: 2, wave: 50 } });
+    expect(notEarned.map((a) => a.id)).not.toContain('horde-endless');
+  });
+});

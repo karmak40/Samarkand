@@ -102,5 +102,20 @@ export class RNG {
   }
 }
 
+/**
+ * Hash a name into a seed (FNV-1a, 32-bit).
+ *
+ * For giving a thing its own sequence by *what it is* — a day, a biome, a room — rather
+ * than by how many numbers happened to be drawn before it was reached.
+ */
+export function seedFrom(name: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < name.length; i++) {
+    hash ^= name.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
 /** Shared generator for cosmetic-only randomness (particles, screen shake jitter). */
 export const cosmeticRng = new RNG();

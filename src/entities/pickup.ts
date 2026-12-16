@@ -1,4 +1,5 @@
 import { TAU } from '../core/math';
+import { cosmeticRng } from '../core/rng';
 import { t } from '../i18n';
 import { type BoonDef } from '../progression/boons';
 import type { World } from '../world/world';
@@ -59,7 +60,7 @@ export class Pickup extends Entity {
     this.value = value;
     this.radius = STYLES[kind].size;
     this.faction = 'neutral';
-    this.bobPhase = Math.random() * TAU;
+    this.bobPhase = cosmeticRng.next() * TAU;
     this.boon = boon;
     // Relics are landmarks, not litter: they wait for you and are never magnetised
     // away by the end-of-room sweep timer.

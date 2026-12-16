@@ -1,4 +1,4 @@
-import { ARENA_WALL_THICKNESS, HORDE_ARENA_CONFIG } from '../balance';
+import { ARENA_WALL_THICKNESS, HORDE_ARENA_CONFIG, HORDE_ENDLESS } from '../balance';
 import { clamp, type Rect, type Vec2 } from '../core/math';
 import { RNG } from '../core/rng';
 import { type BuildingKind } from '../entities/building';
@@ -89,7 +89,7 @@ export function generateHordeArena(level: number, rng: RNG): HordeArena {
   const plan: RoomPlan = {
     index: level,
     kind: 'fortified',
-    name: t('horde.arenaName', { level }),
+    name: level === HORDE_ENDLESS.level ? t('horde.endlessArenaName') : t('horde.arenaName', { level }),
     bounds,
     buildings,
     spawns: [],

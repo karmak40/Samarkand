@@ -60,6 +60,8 @@ export interface PlannedSpawn {
   y: number;
   /** Index into `RoomPlan.buildings`, for a turret shielded by its own tower. */
   mountedBuildingIndex?: number;
+  /** A Horde elite wave's champion — felling them all earns a trophy. */
+  champion?: boolean;
 }
 
 export interface RoomPlan {
@@ -136,6 +138,8 @@ export interface RoomPressure {
   enemyBudget?: number;
   /** Replaces `REINFORCEMENT_WAVE.chance`. */
   reinforcementChance?: number;
+  /** A boss room fields this boss instead of rolling its biome's pool — the boss rush. */
+  bossId?: HumanId;
 }
 
 export function generateRoom(
@@ -273,7 +277,7 @@ export function generateRoom(
   // rolled; the first biome's and the Cathedral's each come from their own pool.
   const bossId: HumanId | null =
     kind === 'boss'
-      ? biome === 3
+      ? pressure.bossId ?? (biome === 3
         ? rng.pickWeighted(
             Object.keys(CATHEDRAL_BOSS_WEIGHTS) as HumanId[],
             (id) => CATHEDRAL_BOSS_WEIGHTS[id] ?? 0,
@@ -283,7 +287,7 @@ export function generateRoom(
           : rng.pickWeighted(
               Object.keys(BIOME_1_BOSS_WEIGHTS) as BossId[],
               (id) => BIOME_1_BOSS_WEIGHTS[id],
-            )
+            ))
       : null;
   const spawns = planSpawns(index, kind, config, bounds, buildings, monsterStart, rng, bossId, biome);
 

@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { AdMobAdService, type AdService, CrazyGamesAdService, NoAdsService, PokiAdService, SimulatedAdService } from './core/ads';
 import {
   type AnalyticsService,
+  consentFrom,
   gameAnalyticsKeys,
   GameAnalyticsService,
   NoAnalytics,
@@ -91,9 +92,12 @@ async function resolveAnalytics(): Promise<AnalyticsService> {
       const service = new GameAnalyticsService();
       // Consent has to be known before the SDK starts, and `Game` (which owns the
       // profile) doesn't exist yet — so read it from a profile of its own. Loading
-      // one is just a localStorage read. A player who hasn't answered yet is a no.
-      const enabled = new MetaProgress().settings.analytics;
-      await service.init({ ...keys, build: `${platform} ${__APP_VERSION__}`, verbose: import.meta.env.DEV }, enabled);
+      // one is just a localStorage read. A player who hasn't answered yet is still undecided: nothing is sent until they say yes.
+      const { analytics, analyticsAsked } = new MetaProgress().settings;
+      await service.init(
+        { ...keys, build: `${platform} ${__APP_VERSION__}`, verbose: import.meta.env.DEV },
+        consentFrom(analyticsAsked, analytics),
+      );
       return service;
     } catch (error) {
       console.warn('[samarkand] analytics failed to initialise:', error);

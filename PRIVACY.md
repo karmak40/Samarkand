@@ -43,10 +43,14 @@ we have no access to either.
 
 To find out where the game is too hard, too easy, or broken, Samarkand can send
 anonymous gameplay events to [GameAnalytics](https://gameanalytics.com), an
-analytics service for games — **only if you allow it.** On first launch the game
-asks, with "Allow" and "Don't send" as equal choices; until you answer, and for
+analytics service for games — **only if you allow it.** After your first run the
+game asks, with "Allow" and "Don't send" as equal choices; until you answer, and for
 as long as you choose "Don't send", nothing is sent and the statistics service is
-not even started. What is sent once you allow it:
+not even started. While the question is open, the events of that first run are
+kept in the game's memory only — never saved to your device, never sent — and
+are discarded if you choose "Don't send" or close the game without answering.
+If you allow it, they are sent along with the rest. What is sent once you allow
+it:
 
 - **Progress events** — a run or room started, cleared, or failed; which biome
   and room; how much health was left; how long a run lasted and how it ended.

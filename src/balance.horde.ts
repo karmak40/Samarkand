@@ -85,3 +85,67 @@ export const HORDE_WAVE_CONFIG = {
   /** The normal-roster portion of an elite wave shrinks to this fraction of its usual size. */
   eliteWaveNormalShare: 0.6,
 };
+
+/**
+ * The endless arena: level 0 on the same ladder, opened by surviving arena 1. It
+ * never ends on the clock — only the monster's death scores it — so it climbs
+ * faster than a level does, or a good build would spend an hour in the easy half.
+ * Ranked on its own weekly board (see `progression/board.ts`).
+ */
+export const HORDE_ENDLESS = {
+  level: 0,
+  startTier: 5,
+  tierPerMinute: 2.4,
+  /** `hordeLevelUnlocked` needed before the endless row opens — arena 1 survived. */
+  unlockedAt: 2,
+};
+
+/**
+ * Arena events: one at a time, every `interval` seconds once the first lands.
+ * They break up the rhythm of wave / wave / wave with something to do or dodge.
+ *
+ *  - convoy: carts roll into open ground; break them all in time for souls and health.
+ *  - bombardment: catapult volleys on telegraphed circles. They hit everything —
+ *    leading a pack under a falling stone is a legitimate answer.
+ *  - flank: an outsized wave from one edge only, called out before it lands.
+ */
+export const HORDE_EVENT_CONFIG = {
+  firstAtSeconds: 70,
+  intervalSeconds: [75, 105] as readonly [number, number],
+  /** Seconds the banner announces an event before it starts. */
+  announceSeconds: 2.5,
+  convoy: {
+    carts: 3,
+    timeLimitSeconds: 22,
+    /** Cart health on top of the arena's own building scaling. */
+    hpScale: 1.6,
+    soulsPerTier: 2.2,
+    soulsBase: 25,
+    healFraction: 0.25,
+  },
+  bombardment: {
+    volleys: 4,
+    shotsPerVolley: 5,
+    volleyGapSeconds: 1.6,
+    telegraphSeconds: 1.3,
+    radius: 95,
+    /** Each stone that lands on the monster, as a share of its max health. */
+    monsterDamageFraction: 0.07,
+    /** Against humans and buildings, per stone — it is their own artillery, not a scratch. */
+    humanDamage: 260,
+    /** Half the shots aim at the monster, the rest scatter over the arena. */
+    aimedShare: 0.5,
+  },
+  flank: {
+    sizeMultiplier: 1.7,
+  },
+};
+
+/**
+ * Trophies of the Horde: a choice of three after every elite wave is wiped out.
+ * They only exist in this mode and stack on top of the run's own cards.
+ */
+export const HORDE_TROPHY_CONFIG = {
+  /** Offered trophies per choice. */
+  choices: 3,
+};

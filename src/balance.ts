@@ -2986,6 +2986,13 @@ export const RAGE_TUNING = {
   perHealthLost: 0.6,
 } as const;
 
+/**
+ * How long a dash or rage press keeps waiting when it arrives too early to be used,
+ * in seconds. Long enough to forgive pressing a beat before the charge lands, short
+ * enough that the monster never acts on something the player has stopped wanting.
+ */
+export const INPUT_BUFFER_SECONDS = 0.12;
+
 export const MONSTER_DASH_TUNING = {
   activeSeconds: 0.18,
   /** Velocity kept once the dash ends, so it doesn't fling you into a wall. */
@@ -3091,7 +3098,16 @@ export const MONSTER_AURA_TUNING = {
 
 // Horde mode's own balance numbers live in `balance.horde.ts` now, split out so
 // they're easier to find and tune independently of the campaign sheet above.
-export { HORDE_LEVELS, HORDE_ARENA_CONFIG, HORDE_WAVE_CONFIG } from './balance.horde';
+export {
+  HORDE_LEVELS,
+  HORDE_ARENA_CONFIG,
+  HORDE_WAVE_CONFIG,
+  HORDE_ENDLESS,
+  HORDE_EVENT_CONFIG,
+  HORDE_TROPHY_CONFIG,
+} from './balance.horde';
+export { HORDE_TROPHIES, SLOW_BELL_INTERVAL_SCALE, SECOND_BREATH_HEAL } from './balance.trophies';
+export { BOSS_RUSH_STAGES, BOSS_RUSH_CONFIG, type BossRushStage } from './balance.bossrush';
 export { SYNERGIES, SYNERGY_TUNING, type SynergyDef } from './balance.synergy';
 export { ASCENSION_RUNGS, ASCENSION_SOUL_BONUS_PER_RUNG, type AscensionRule, type AscensionRung } from './balance.ascension';
 

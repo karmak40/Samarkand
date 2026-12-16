@@ -1,4 +1,4 @@
-import { RARITY, SKILL_CARDS } from '../balance';
+import { HORDE_TROPHIES, RARITY, SKILL_CARDS } from '../balance';
 import { RNG } from '../core/rng';
 import { t } from '../i18n';
 import { type ContentGate, OPEN_GATE } from './gate';
@@ -74,7 +74,9 @@ export interface SkillContext {
 /** Rarity from weakest to strongest, for floor comparisons. */
 const RARITY_ORDER: readonly Rarity[] = ['common', 'rare', 'epic', 'legendary'];
 
-const CARDS_BY_ID = new Map(SKILL_CARDS.map((c) => [c.id, c]));
+// Horde trophies are looked up here too, so a taken one shows in the build sheet;
+// they are never drawn from the pool, which only ever reads `SKILL_CARDS`.
+const CARDS_BY_ID = new Map([...SKILL_CARDS, ...HORDE_TROPHIES].map((c) => [c.id, c]));
 
 export function getCard(id: string): SkillCard | undefined {
   return CARDS_BY_ID.get(id);

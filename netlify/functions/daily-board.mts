@@ -2,6 +2,7 @@ import { getStore } from '@netlify/blobs';
 import {
   acceptedDays,
   type BoardResponse,
+  isBoardKey,
   rankBoard,
   recordSubmission,
   type StoredBoard,
@@ -10,7 +11,8 @@ import {
 
 /**
  * The daily hunt's leaderboard: `GET /api/daily?day=…&player=…` reads a day,
- * `POST /api/daily` submits a run. The rules live in `src/progression/board.ts`,
+ * `POST /api/daily` submits a run. The endless Horde's weekly boards live here too,
+ * under week keys (`?day=w2915`) — see `progression/board.ts`. The rules live in `src/progression/board.ts`,
  * shared with the game; this is only storage and HTTP.
  *
  * One Netlify Blobs entry per day holding every player's best run. Two submissions
@@ -43,7 +45,7 @@ export default async (req: Request): Promise<Response> => {
   if (req.method === 'GET') {
     const url = new URL(req.url);
     const day = url.searchParams.get('day') ?? acceptedDays(now)[0]!;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return json({ error: 'bad day' }, 400);
+    if (!isBoardKey(day)) return json({ error: 'bad day' }, 400);
     const player = url.searchParams.get('player');
     const board = await readBoard(day);
     const response: BoardResponse = rankBoard(day, board, player);

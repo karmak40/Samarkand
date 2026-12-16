@@ -47,7 +47,8 @@ function wrap(ui: Ui, text: string, maxWidth: number): string[] {
  * and a lesson nobody can read teaches nothing. On touch the right edge belongs
  * to the stick's button column, so the card centres in what is left.
  */
-export function drawCoach(ui: Ui, card: CoachCard, touchActive: boolean): void {
+/** `bottom` is how low the card may reach: the HUD lifts it over whatever sits below. */
+export function drawCoach(ui: Ui, card: CoachCard, touchActive: boolean, bottom = ui.height - 134): void {
   const alpha = clamp(card.alpha, 0, 1);
   if (alpha <= 0) return;
 
@@ -56,7 +57,6 @@ export function drawCoach(ui: Ui, card: CoachCard, touchActive: boolean): void {
   const maxW = Math.min(560, ui.width - rightClearance - 16);
   const lines = wrap(ui, card.body, maxW - 24);
   const h = 40 + lines.length * BODY_LINE;
-  const bottom = ui.height - 134;
   const y = bottom - h;
   const accent = card.done ? '#7fe08a' : card.step !== null ? PALETTE.gold : '#a8dcff';
 

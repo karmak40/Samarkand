@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   biomeTag,
+  consentFrom,
   designEventId,
   eventPart,
   gameAnalyticsKeys,
@@ -73,9 +74,35 @@ describe('RecordingAnalytics', () => {
 
   it('records nothing while the player has statistics turned off', () => {
     const a = new RecordingAnalytics();
-    a.setEnabled(false);
+    a.setConsent('denied');
     a.design(['run', 'start']);
     expect(a.events).toEqual([]);
+  });
+
+  it('holds what happens before the question and delivers it on a yes', () => {
+    const a = new RecordingAnalytics();
+    a.setConsent('pending');
+    a.design(['run', 'start']);
+    expect(a.events).toEqual([]);
+    a.setConsent('granted');
+    a.design(['run', 'end']);
+    expect(a.events).toEqual(['design run:start', 'design run:end']);
+  });
+
+  it('throws away what it held on a no, and does not bring it back later', () => {
+    const a = new RecordingAnalytics();
+    a.setConsent('pending');
+    a.design(['run', 'start']);
+    a.setConsent('denied');
+    a.setConsent('granted');
+    expect(a.events).toEqual([]);
+  });
+
+  it('reads the profile flags: a yes only counts once the question was asked', () => {
+    expect(consentFrom(false, false)).toBe('pending');
+    expect(consentFrom(false, true)).toBe('pending');
+    expect(consentFrom(true, true)).toBe('granted');
+    expect(consentFrom(true, false)).toBe('denied');
   });
 });
 
@@ -92,7 +119,7 @@ describe('GameAnalyticsService opt-out', () => {
 
   it('never initializes the SDK for a player who has statistics off', async () => {
     const { calls, service } = await withSdk();
-    await service.init(config, false);
+    await service.init(config, 'denied');
     service.design(['run', 'start']);
     expect(calls).not.toContain('initialize');
     expect(calls).not.toContain('addDesignEvent');
@@ -100,14 +127,34 @@ describe('GameAnalyticsService opt-out', () => {
 
   it('initializes once, on opting in later, and stops sending on opting out', async () => {
     const { calls, service } = await withSdk();
-    await service.init(config, false);
-    service.setEnabled(true);
+    await service.init(config, 'denied');
+    service.setConsent('granted');
     service.design(['run', 'start']);
-    service.setEnabled(false);
+    service.setConsent('denied');
     service.design(['run', 'end']);
-    service.setEnabled(true);
+    service.setConsent('granted');
     expect(calls.filter((c) => c === 'initialize')).toHaveLength(1);
     expect(calls.filter((c) => c === 'addDesignEvent')).toHaveLength(1);
     expect(calls).toContain('setEnabledEventSubmission');
+  });
+
+  it('holds events until the player says yes, then sends them after initializing', async () => {
+    const { calls, service } = await withSdk();
+    await service.init(config, 'pending');
+    service.design(['run', 'start']);
+    expect(calls).not.toContain('initialize');
+    expect(calls).not.toContain('addDesignEvent');
+    service.setConsent('granted');
+    expect(calls.indexOf('initialize')).toBeLessThan(calls.indexOf('addDesignEvent'));
+    expect(calls.filter((c) => c === 'addDesignEvent')).toHaveLength(1);
+  });
+
+  it('never initializes, and sends nothing it held, when the answer is no', async () => {
+    const { calls, service } = await withSdk();
+    await service.init(config, 'pending');
+    service.design(['run', 'start']);
+    service.setConsent('denied');
+    service.setConsent('granted');
+    expect(calls.filter((c) => c === 'addDesignEvent')).toHaveLength(0);
   });
 });

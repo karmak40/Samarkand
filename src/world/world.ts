@@ -16,7 +16,7 @@ import {
   segmentRectHit,
   TAU,
 } from '../core/math';
-import { RNG } from '../core/rng';
+import { cosmeticRng, RNG } from '../core/rng';
 import { t } from '../i18n';
 import { Combatant, type DeathContext, type Entity } from '../entities/entity';
 import type { Building } from '../entities/building';
@@ -126,6 +126,15 @@ export class World {
 
   // ---- setup ---------------------------------------------------------------
 
+  /** Humans that have joined this arena so far, the dead included. */
+  private mustered = 0;
+
+  /** Add a defender, with quirks drawn from this arena's own sequence. */
+  addHuman(human: Human): void {
+    human.muster(this.rng, this.mustered++);
+    this.humans.push(human);
+  }
+
   reset(bounds: Rect, wallInset = 0): void {
     this.bounds = bounds;
     this.wallInset = wallInset;
@@ -138,6 +147,7 @@ export class World {
     this.holyZones.length = 0;
     this.delayed.length = 0;
     this.time = 0;
+    this.mustered = 0;
     this.cleared = false;
     this.solidsDirty = true;
     this.particles.clear();
@@ -924,7 +934,9 @@ export class World {
         ctx.moveTo(arc.x1, arc.y1);
         for (let i = 1; i < steps; i++) {
           const k = i / steps;
-          const jitter = (this.rng.next() - 0.5) * 18 * Math.sin(k * Math.PI);
+          // Drawing happens as often as the display refreshes: the gameplay sequence
+          // must not move because of it.
+          const jitter = (cosmeticRng.next() - 0.5) * 18 * Math.sin(k * Math.PI);
           ctx.lineTo(arc.x1 + dx * k + nx * jitter, arc.y1 + dy * k + ny * jitter);
         }
         ctx.lineTo(arc.x2, arc.y2);
@@ -1025,6 +1037,17 @@ export class World {
   }
 
   // ---- per-frame -----------------------------------------------------------
+
+  /** Length of the step now on screen: zero while hit-stop holds everything still. */
+  stepSeconds = 0;
+
+  /** Note where everything stands before a step moves it — see `render/motion`. */
+  beginStep(): void {
+    this.monster.beginStep();
+    for (const human of this.humans) human.beginStep();
+    for (const projectile of this.projectiles) projectile.beginStep();
+    for (const pickup of this.pickups) pickup.beginStep();
+  }
 
   updateEffects(dt: number): void {
     this.particles.update(dt);

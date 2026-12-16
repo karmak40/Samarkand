@@ -4,6 +4,9 @@ import type { MonsterBody } from '../progression/evolution';
 import type { World } from '../world/world';
 import { drawGroundShadow } from './shadow';
 
+/** Peak opacity of the damage flash on the monster's body. */
+export const HIT_FLASH_ALPHA = 0.45;
+
 /**
  * Draws the monster entirely from its `MonsterBody` description.
  *
@@ -11,6 +14,7 @@ import { drawGroundShadow } from './shadow';
  * to the silhouette. Animation is driven by three signals — age (idle breathing),
  * velocity (squash, stretch, lean) and attackAnim (lunge and maw opening).
  */
+
 export function drawMonster(ctx: CanvasRenderingContext2D, monster: Monster, world: World): void {
   // Read the *current* appearance, not the permanent body: temporary forms live
   // entirely in this struct, so a boon changes the drawing with no extra branches.
@@ -92,18 +96,21 @@ export function drawMonster(ctx: CanvasRenderingContext2D, monster: Monster, wor
   drawSpikes(ctx, body, r, t);
   drawHorns(ctx, body, r, monster.aim);
   drawTendrils(ctx, body, r, monster.aim, t, monster.attackAnim);
-  drawMaw(ctx, body, r, monster.aim, monster.attackAnim, t);
-  drawEyes(ctx, body, r, monster.aim, t, monster.attackAnim);
 
-  // Damage flash over the whole mass.
+  // Damage flash over the mass, under the face. It used to wash over everything at
+  // three-quarters opacity, so in a crowd the monster was a coloured disc for most
+  // of the fight — the eyes and maw are how the player finds it and reads its aim.
   if (monster.hitFlash > 0) {
-    ctx.globalAlpha = monster.hitFlash * 0.75 * body.alpha;
+    ctx.globalAlpha = monster.hitFlash * HIT_FLASH_ALPHA * body.alpha;
     ctx.fillStyle = monster.hitFlashColor;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 1.15, 0, TAU);
+    ctx.arc(0, 0, r * 1.05, 0, TAU);
     ctx.fill();
     ctx.globalAlpha = body.alpha;
   }
+
+  drawMaw(ctx, body, r, monster.aim, monster.attackAnim, t);
+  drawEyes(ctx, body, r, monster.aim, t, monster.attackAnim);
 
   const tint = monster.statuses.tint();
   if (tint) {

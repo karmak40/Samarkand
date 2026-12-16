@@ -26,9 +26,11 @@ import {
 } from '../combat/damage';
 import { type SkinDef } from '../progression/skins';
 import { type StatusApplication } from '../combat/status';
+import { type ActionBuffer } from '../core/action-buffer';
 import { haptic } from '../core/haptics';
-import { type Input } from '../core/input';
+import { type ActionName, type Input } from '../core/input';
 import { clamp, damp, TAU } from '../core/math';
+import { cosmeticRng } from '../core/rng';
 import { t } from '../i18n';
 import { type BoonDef } from '../progression/boons';
 import {
@@ -861,8 +863,9 @@ export class Monster extends Combatant {
     this.rageMeter = Math.min(1, this.rageMeter + amount);
   }
 
-  private tryRage(world: World): void {
-    if (!this.rageReady) return;
+  /** Whether the press was used; one that wasn't stays buffered for a moment. */
+  private tryRage(world: World): boolean {
+    if (!this.rageReady) return false;
     this.rageMeter = 0;
     this.rageActive = RAGE_TUNING.seconds;
     world.tracker.ragesUsed++;
@@ -871,12 +874,14 @@ export class Monster extends Combatant {
     haptic('heavy');
     world.particles.ring(this.x, this.y, '#ff3a24', 150, 0.7);
     world.texts.add(this.x, this.y - this.radius - 40, t('text.rage'), '#ff5a3a', 24, 1.2);
+    return true;
   }
 
   // ---- movement ------------------------------------------------------------
 
-  private tryDash(world: World, dirX: number, dirY: number): void {
-    if (this.dashCharges <= 0) return;
+  /** Whether the press was used; one that wasn't stays buffered for a moment. */
+  private tryDash(world: World, dirX: number, dirY: number): boolean {
+    if (this.dashCharges <= 0) return false;
     if (dirX === 0 && dirY === 0) {
       dirX = Math.cos(this.aim);
       dirY = Math.sin(this.aim);
@@ -935,6 +940,7 @@ export class Monster extends Combatant {
         ],
       });
     }
+    return true;
   }
 
   /**
@@ -954,12 +960,16 @@ export class Monster extends Combatant {
   // ---- per-frame -----------------------------------------------------------
 
   /** Called by the game before `update`, so input never leaks into the simulation. */
-  handleInput(input: Input, world: World, dt: number): void {
+  handleInput(input: Input, actions: ActionBuffer<ActionName>, world: World, dt: number): void {
     const axis = input.moveAxis();
     const moving = axis.x !== 0 || axis.y !== 0;
 
-    if (input.wasPressed('dash')) this.tryDash(world, axis.x, axis.y);
-    if (input.wasPressed('rage')) this.tryRage(world);
+    // A dash asked for during a dash waits for it to finish and then follows on, rather
+    // than cutting it short and wasting most of the charge already spent. Left unasked
+    // until then, so its clock doesn't run out on a dash longer than the buffer.
+    const dashQueued = this.dashActive > 0 && this.dashCharges > 0;
+    if (!dashQueued && actions.wants('dash') && this.tryDash(world, axis.x, axis.y)) actions.take('dash');
+    if (actions.wants('rage') && this.tryRage(world)) actions.take('rage');
 
     if (this.dashActive <= 0) {
       const targetSpeed =
@@ -989,11 +999,11 @@ export class Monster extends Combatant {
     if (this.rageActive > 0) {
       this.rageActive = Math.max(0, this.rageActive - dt);
       // A trail of embers for as long as it lasts.
-      if (Math.random() < dt * 30) {
+      if (cosmeticRng.next() < dt * 30) {
         world.particles.emit({
           count: 1,
-          x: this.x + (Math.random() - 0.5) * this.radius * 1.6,
-          y: this.y + (Math.random() - 0.5) * this.radius * 1.6,
+          x: this.x + (cosmeticRng.next() - 0.5) * this.radius * 1.6,
+          y: this.y + (cosmeticRng.next() - 0.5) * this.radius * 1.6,
           color: '#ff4a2e',
           speed: [10, 40],
           size: [2, 4],
@@ -1091,8 +1101,8 @@ export class Monster extends Combatant {
       const minDist = this.radius + human.radius;
       if (d >= minDist) continue;
 
-      const nx = d > 1e-3 ? dx / d : Math.cos(human.id);
-      const ny = d > 1e-3 ? dy / d : Math.sin(human.id);
+      const nx = d > 1e-3 ? dx / d : human.side;
+      const ny = d > 1e-3 ? dy / d : 0;
       human.x = this.x + nx * minDist;
       human.y = this.y + ny * minDist;
       world.collideWithWorld(human);

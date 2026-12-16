@@ -1,7 +1,7 @@
 import { leaderboardAvailable } from '../core/leaderboard';
 import { type QuestDef } from '../progression/quests';
 import { weeklyModifier } from '../progression/weekly';
-import { HORDE_LEVELS } from '../balance';
+import { BOSS_RUSH_STAGES, HORDE_LEVELS } from '../balance';
 import { DAMAGE_INFO, DAMAGE_TYPES } from '../combat/damage';
 import type { Input } from '../core/input';
 import { clamp, type Rect, TAU } from '../core/math';
@@ -17,6 +17,7 @@ import { BESTIARY_IDS, isEnemyKnown } from '../progression/bestiary';
 import { type Curse, getCurse } from '../progression/curses';
 import { dailySeed, formatCountdown, secondsUntilNextDaily, seedLabel } from '../progression/daily';
 import { type Mutation } from '../progression/evolution';
+import { type UnlockGoal } from '../progression/goal';
 import { type MetaProgress } from '../progression/meta';
 import { getCard, RARITY, tagLabel, type RawModifier, type SkillCard } from '../progression/skills';
 import {
@@ -37,6 +38,7 @@ import {
   type StatSheet,
 } from '../progression/stats';
 import type { RunStats } from '../stats/tracker';
+import { unlockName } from './lair';
 import { drawCurseList } from './run-screens';
 import { type CardSlot, formatNumber, formatTime, layoutCardSlots, PALETTE, rect, type Ui } from './widgets';
 
@@ -694,10 +696,12 @@ export type DoubleSoulsState = 'none' | 'offer' | 'watching' | 'done';
 /** Persisted between frames so scrolling the narrow report survives a redraw. */
 export interface ResultsView {
   scroll: number;
+  /** Narrow layout only: whether the full tables have been opened from the headline. */
+  expanded: boolean;
 }
 
 export function newResultsView(): ResultsView {
-  return { scroll: 0 };
+  return { scroll: 0, expanded: false };
 }
 
 /** Below this, three columns no longer have enough width each to read comfortably. */
@@ -721,7 +725,9 @@ export function drawResults(
     daily: boolean;
     earned: readonly AchievementDef[];
     /** Set only for a Horde run — swaps the "N settlements" copy for wave/level wording. */
-    horde?: { level: number; wave: number; newRecord?: boolean };
+    horde?: { level: number; wave: number; newRecord?: boolean; endless?: boolean; seconds?: number };
+    /** Set only for a boss rush: bosses felled out of how many. */
+    bossRush?: { defeated: number; total: number; newRecord?: boolean };
     /** The rung the run was played on, and the rung its victory opened, if any. */
     ascension?: { level: number; opened: number | null };
     doubleSouls?: DoubleSoulsState;
@@ -729,6 +735,8 @@ export function drawResults(
     quests?: readonly QuestDef[];
     /** The daily board offer, for a daily run. */
     board?: BoardSubmitState;
+    /** What the souls on hand are saving up for — the reason for one more run. */
+    goal?: UnlockGoal | null;
   } = { daily: false, earned: [] },
   view: ResultsView = newResultsView(),
 ): ResultsAction {
@@ -742,7 +750,14 @@ export function drawResults(
   ];
 
   const victory = tracker.outcome === 'victory';
-  const title = victory && context.horde ? t('results.hordeVictoryTitle') : victory ? t('results.victoryTitle') : t('results.defeatTitle');
+  const title =
+    victory && context.horde
+      ? t('results.hordeVictoryTitle')
+      : victory && context.bossRush
+        ? t('results.bossRushVictoryTitle')
+        : victory
+          ? t('results.victoryTitle')
+          : t('results.defeatTitle');
   const accent = victory ? PALETTE.gold : PALETTE.blood;
 
   ui.fittedText(title, ui.width / 2, 56, {
@@ -754,7 +769,14 @@ export function drawResults(
     maxWidth: ui.width - 48,
   });
 
-  const subtitle = context.horde
+  const killer = tracker.killedBy || t('results.unknown');
+  const subtitle = context.bossRush
+    ? victory
+      ? t('results.bossRushVictorySubtitle', { time: formatTime(tracker.elapsed) })
+      : t('results.bossRushDefeatSubtitle', { killer, n: context.bossRush.defeated, total: context.bossRush.total })
+    : context.horde?.endless
+      ? t('results.hordeEndlessSubtitle', { time: formatTime(context.horde.seconds ?? 0), wave: context.horde.wave })
+      : context.horde
     ? victory
       ? t('results.hordeVictorySubtitle', { waves: context.horde.wave, level: context.horde.level })
       : t('results.hordeDefeatSubtitle', { killer: tracker.killedBy || t('results.unknown'), wave: context.horde.wave })
@@ -783,8 +805,18 @@ export function drawResults(
       letterSpacing: 2,
       maxWidth: ui.width - 48,
     });
-  } else if (context.horde?.newRecord) {
-    ui.fittedText(t('results.hordeRecord', { level: context.horde.level }), ui.width / 2, 108, {
+  } else if (context.bossRush?.newRecord) {
+    ui.fittedText(t('results.bossRushRecord'), ui.width / 2, 108, {
+      size: 13,
+      color: PALETTE.gold,
+      align: 'center',
+      baseline: 'middle',
+      bold: true,
+      letterSpacing: 2,
+      maxWidth: ui.width - 48,
+    });
+  } else if (context.horde?.newRecord && !(context.horde.endless && context.board && context.board.phase !== 'none')) {
+    ui.fittedText(t(context.horde.endless ? 'results.hordeEndlessRecord' : 'results.hordeRecord', { level: context.horde.level }), ui.width / 2, 108, {
       size: 13,
       color: PALETTE.gold,
       align: 'center',
@@ -799,14 +831,14 @@ export function drawResults(
     const b = context.board;
     const label =
       b.phase === 'offer'
-        ? t('results.boardSubmit')
+        ? t(context.horde?.endless ? 'results.boardSubmitHorde' : 'results.boardSubmit')
         : b.phase === 'sending'
           ? t('results.boardSending')
           : b.phase === 'failed'
             ? t('results.boardFailed')
             : b.rank !== null
               ? t('results.boardRank', { rank: b.rank, total: b.total })
-              : t('results.boardOpen');
+              : t(context.horde?.endless ? 'results.boardOpenHorde' : 'results.boardOpen');
     const bw = Math.min(340, ui.width - 40);
     if (
       ui.button(rect(ui.width / 2 - bw / 2, 96, bw, 26), label, {
@@ -837,7 +869,12 @@ export function drawResults(
     );
   }
 
-  const top = 124;
+  let top = 124;
+  if (context.goal) {
+    const goalW = Math.min(560, ui.width - 40);
+    drawGoalStrip(ui, context.goal, rect(ui.width / 2 - goalW / 2, top, goalW, 46));
+    top += 56;
+  }
   // The ad offer takes a row of its own above the two buttons, and the report
   // above gives up that much height rather than running under it.
   const offer = context.doubleSouls ?? 'none';
@@ -900,6 +937,71 @@ export function drawResults(
 }
 
 /**
+ * What the player's souls are saving up for: the cheapest thing in the lair they do
+ * not own, with a bar toward its price.
+ *
+ * It sits right under the verdict because a death is the one moment someone is asking
+ * "was that worth it?" — and "you are a third of the way to X" is a reason to answer
+ * yes with another run. Once the goal is within reach the bar is full and the line
+ * says so: the next action is the shop, not the grind.
+ */
+function drawGoalStrip(ui: Ui, goal: UnlockGoal, bounds: ReturnType<typeof rect>): void {
+  const accent = goal.affordable ? PALETTE.gold : '#9fd7ff';
+  ui.panel(bounds, { fill: 'rgba(14,16,22,0.9)', border: goal.affordable ? PALETTE.borderStrong : 'rgba(95,160,210,0.4)', radius: 6, shadow: false });
+
+  const name = unlockName(goal.unlock);
+  const label = goal.affordable ? t('results.goalReady', { name }) : t('results.goalNext', { name });
+  const countW = ui.text(`${goal.have} / ${goal.price}`, bounds.x + bounds.w - 14, bounds.y + 15, {
+    size: 13,
+    color: accent,
+    align: 'right',
+    baseline: 'middle',
+    bold: true,
+  });
+  ui.fittedText(label, bounds.x + 14, bounds.y + 15, {
+    size: 14,
+    color: PALETTE.ink,
+    baseline: 'middle',
+    bold: true,
+    maxWidth: Math.max(40, bounds.w - countW - 40),
+    minScale: 0.7,
+  });
+  ui.bar(rect(bounds.x + 14, bounds.y + 30, bounds.w - 28, 8), goal.fraction, { color: accent, radius: 3 });
+}
+
+/** The four numbers that matter, big, in place of the full tables on a narrow screen. */
+function drawResultsHeadline(
+  ui: Ui,
+  tracker: RunStats,
+  soulsEarned: number,
+  bounds: ReturnType<typeof rect>,
+): number {
+  const gap = 10;
+  const cellW = (bounds.w - gap) / 2;
+  const cellH = 66;
+  const cells: Array<[string, string, string]> = [
+    [t('resultStat.killedHumans'), `${tracker.totalKills}`, PALETTE.ink],
+    [t('resultStat.roomsCleared'), `${tracker.roomsCleared}`, PALETTE.ink],
+    [t('resultStat.time'), formatTime(tracker.elapsed), PALETTE.ink],
+    [t('resultStat.soulsCollected'), `${Math.floor(soulsEarned)}`, '#9fd7ff'],
+  ];
+  cells.forEach(([label, value, color], i) => {
+    const cell = rect(bounds.x + (i % 2) * (cellW + gap), bounds.y + Math.floor(i / 2) * (cellH + gap), cellW, cellH);
+    ui.panel(cell, { fill: 'rgba(12,11,15,0.85)', radius: 6, shadow: false });
+    ui.text(value, cell.x + cell.w / 2, cell.y + 26, { size: 26, color, align: 'center', baseline: 'middle', bold: true });
+    ui.fittedText(label, cell.x + cell.w / 2, cell.y + 50, {
+      size: 11,
+      color: PALETTE.muted,
+      align: 'center',
+      baseline: 'middle',
+      maxWidth: cell.w - 12,
+      minScale: 0.7,
+    });
+  });
+  return cellH * 2 + gap;
+}
+
+/**
  * The narrow layout: one scrollable column instead of three side by side.
  *
  * The three section functions already know how to draw at any width; what they
@@ -929,6 +1031,26 @@ function drawResultsStacked(
   const viewBottom = viewBottomIn - stripH;
   const viewH = Math.max(60, viewBottom - viewTop);
   const gap = 16;
+
+  // Three tables of figures are the wrong first thing to put in front of a thumb: the
+  // four numbers that say how the run went, and a door to the rest for whoever wants it.
+  if (!view.expanded) {
+    const headlineH = drawResultsHeadline(ui, tracker, soulsEarned, rect(x, viewTop, w, 0));
+    const detailsW = Math.min(220, w);
+    if (
+      ui.button(rect(ui.width / 2 - detailsW / 2, viewTop + headlineH + 14, detailsW, 38), t('results.details'), {
+        accent: PALETTE.muted,
+        size: 14,
+      })
+    ) {
+      view.expanded = true;
+      view.scroll = 0;
+    }
+    if (stripH > 0) {
+      drawEarnedTrials(ui, rewards, rect(margin, viewBottomIn - stripH + 6, w, stripH - 6));
+    }
+    return;
+  }
 
   ctx.save();
   ctx.beginPath();
@@ -1012,14 +1134,21 @@ function drawEarnedTrials(
     bold: true,
   });
 
-  ui.fittedText(`${label}${suffix}`, bounds.x + bounds.w / 2, midY, {
-    size: 14,
-    color: PALETTE.ink,
-    align: 'center',
-    baseline: 'middle',
-    maxWidth: Math.max(40, bounds.w - leftW - rightW - 64),
-    minScale: 0.7,
-  });
+  // On a phone the two side labels leave a sliver in the middle, and the names used to
+  // be squeezed into it at a few pixels high, unreadable and on top of the heading. With
+  // no room for them they are left out: the strip still says a trial was earned and what
+  // it paid, and the Trials screen has the names.
+  const middleW = bounds.w - leftW - rightW - 64;
+  if (middleW >= 110) {
+    ui.fittedText(`${label}${suffix}`, bounds.x + bounds.w / 2, midY, {
+      size: 14,
+      color: PALETTE.ink,
+      align: 'center',
+      baseline: 'middle',
+      maxWidth: middleW,
+      minScale: 0.7,
+    });
+  }
 }
 
 /**
@@ -1294,6 +1423,7 @@ export type MenuAction =
   | 'horde'
   | 'ascension'
   | 'bestiary'
+  | 'bossRush'
   | 'stats'
   | 'lair'
   | 'trials'
@@ -1379,79 +1509,106 @@ export function drawMainMenu(
   }
   by += 60;
 
+  // A first-timer gets one door. Ten buttons of near-equal weight make the hunt one
+  // choice among many for someone who has not yet seen a single fight, and the lair
+  // (a shop) means nothing with no souls in the purse. The rest arrive as the player
+  // earns a use for them: the lair after the first run, everything after the second.
+  // A profile that already has runs on it never sees this — only a fresh install does.
+  const runs = meta.lifetime.runs;
+  const showLair = runs >= 1;
+  const showAll = runs >= 2;
+
   by = drawAscensionRow(ui, meta, bx, by, buttonW, () => (action = 'ascension'));
   // A rung above zero is always the whole climb from the first biome (see
   // `Game.beginRun`), so the start-biome choice only matters on rung 0.
   if (meta.selectedAscension === 0) by = drawBiomeSelect(ui, meta, bx, by, buttonW);
 
-  // The board sits beside the daily it ranks, as a narrow button of its own —
-  // where a board can be reached at all.
-  const boardW = leaderboardAvailable() ? 58 : 0;
-  const dailyW = buttonW - (boardW > 0 ? boardW + 6 : 0);
-  if (ui.button(rect(bx, by, dailyW, 42), t('menu.daily'), { accent: '#8fd6a8', size: 15, sub: dailySubtitle(meta) })) {
-    action = 'daily';
-  }
-  if (boardW > 0 && ui.button(rect(bx + dailyW + 6, by, boardW, 42), t('menu.board'), { accent: '#8fd6a8', size: 11 })) {
-    action = 'board';
-  }
-  by += 54;
-  // The week's rule on the daily, in a line of its own under the button.
-  const week = weeklyModifier();
-  ui.fittedText(
-    t('weekly.line', { name: t(`weekly.${week.id}.name`), rule: t(`weekly.${week.id}.desc`) }),
-    ui.width / 2,
-    by - 1,
-    { size: 11, color: '#8fd6a8', align: 'center', baseline: 'middle', italic: true, maxWidth: Math.min(ui.width - 24, 420), minScale: 0.7 },
-  );
-  by += 18;
+  if (showAll) {
+    // The board sits beside the daily it ranks, as a narrow button of its own —
+    // where a board can be reached at all.
+    const boardW = leaderboardAvailable() ? 58 : 0;
+    const dailyW = buttonW - (boardW > 0 ? boardW + 6 : 0);
+    if (ui.button(rect(bx, by, dailyW, 42), t('menu.daily'), { accent: '#8fd6a8', size: 15, sub: dailySubtitle(meta) })) {
+      action = 'daily';
+    }
+    if (boardW > 0 && ui.button(rect(bx + dailyW + 6, by, boardW, 42), t('menu.board'), { accent: '#8fd6a8', size: 11 })) {
+      action = 'board';
+    }
+    by += 54;
+    // The week's rule on the daily, in a line of its own under the button.
+    const week = weeklyModifier();
+    ui.fittedText(
+      t('weekly.line', { name: t(`weekly.${week.id}.name`), rule: t(`weekly.${week.id}.desc`) }),
+      ui.width / 2,
+      by - 1,
+      { size: 11, color: '#8fd6a8', align: 'center', baseline: 'middle', italic: true, maxWidth: Math.min(ui.width - 24, 420), minScale: 0.7 },
+    );
+    by += 18;
 
-  if (
-    ui.button(rect(bx, by, buttonW, 42), t('menu.horde'), {
-      accent: PALETTE.bloodBright,
-      size: 15,
-      sub: t('horde.progress', { level: Math.min(meta.hordeLevelUnlocked, HORDE_LEVELS.length), total: HORDE_LEVELS.length }),
-    })
-  ) {
-    action = 'horde';
+    // The two arena modes share a row: both are one fight against escalating odds,
+    // not a hunt across a map.
+    const arenaW = (buttonW - 6) / 2;
+    if (
+      ui.button(rect(bx, by, arenaW, 42), t('menu.horde'), {
+        accent: PALETTE.bloodBright,
+        size: 15,
+        sub: t('horde.progress', { level: Math.min(meta.hordeLevelUnlocked, HORDE_LEVELS.length), total: HORDE_LEVELS.length }),
+      })
+    ) {
+      action = 'horde';
+    }
+    if (
+      ui.button(rect(bx + arenaW + 6, by, arenaW, 42), t('menu.bossRush'), {
+        accent: PALETTE.gold,
+        size: 15,
+        sub: t('bossRush.menuSub', { n: meta.bossRush.bestDefeated, total: BOSS_RUSH_STAGES.length }),
+      })
+    ) {
+      action = 'bossRush';
+    }
+    by += 54;
   }
-  by += 54;
 
-  if (
-    ui.button(rect(bx, by, buttonW, 42), t('menu.lair'), {
-      accent: PALETTE.gold,
-      size: 15,
-      sub: t('lair.progress', { owned: meta.unlockedCount, total: meta.unlockableCount }),
-    })
-  ) {
-    action = 'lair';
+  if (showLair) {
+    if (
+      ui.button(rect(bx, by, buttonW, 42), t('menu.lair'), {
+        accent: PALETTE.gold,
+        size: 15,
+        sub: t('lair.progress', { owned: meta.unlockedCount, total: meta.unlockableCount }),
+      })
+    ) {
+      action = 'lair';
+    }
+    by += 52;
   }
-  by += 52;
 
-  // The last three share a row: they are places to look at what you have done,
-  // not things to do, and giving each a full-width slot would bury the hunt button.
-  const thirdW = (buttonW - 12) / 3;
-  if (ui.button(rect(bx, by, thirdW, 40), t('menu.chronicle'), { accent: '#9fd7ff', size: 12 })) {
-    action = 'stats';
+  if (showAll) {
+    // The last three share a row: they are places to look at what you have done,
+    // not things to do, and giving each a full-width slot would bury the hunt button.
+    const thirdW = (buttonW - 12) / 3;
+    if (ui.button(rect(bx, by, thirdW, 40), t('menu.chronicle'), { accent: '#9fd7ff', size: 12 })) {
+      action = 'stats';
+    }
+    if (
+      ui.button(rect(bx + thirdW + 6, by, thirdW, 40), t('menu.trials'), {
+        accent: PALETTE.gold,
+        size: 12,
+        sub: questsSub(meta),
+      })
+    ) {
+      action = 'trials';
+    }
+    if (
+      ui.button(rect(bx + (thirdW + 6) * 2, by, thirdW, 40), t('menu.bestiary'), {
+        accent: PALETTE.bloodBright,
+        size: 12,
+        sub: `${BESTIARY_IDS.filter((id) => isEnemyKnown(meta.lifetime, id)).length} / ${BESTIARY_IDS.length}`,
+      })
+    ) {
+      action = 'bestiary';
+    }
+    by += 48;
   }
-  if (
-    ui.button(rect(bx + thirdW + 6, by, thirdW, 40), t('menu.trials'), {
-      accent: PALETTE.gold,
-      size: 12,
-      sub: questsSub(meta),
-    })
-  ) {
-    action = 'trials';
-  }
-  if (
-    ui.button(rect(bx + (thirdW + 6) * 2, by, thirdW, 40), t('menu.bestiary'), {
-      accent: PALETTE.bloodBright,
-      size: 12,
-      sub: `${BESTIARY_IDS.filter((id) => isEnemyKnown(meta.lifetime, id)).length} / ${BESTIARY_IDS.length}`,
-    })
-  ) {
-    action = 'bestiary';
-  }
-  by += 48;
 
   if (ui.button(rect(bx, by, buttonW, 34), t('menu.settings'), { accent: PALETTE.muted, size: 13 })) {
     action = 'settings';
@@ -1459,13 +1616,16 @@ export function drawMainMenu(
 
   // Banked souls, shown where the shop panel used to be — the shop is its own
   // screen now, since content unlocks need far more room than stat rows did.
-  ui.text(t('unit.souls', { n: Math.floor(meta.souls) }), ui.width / 2, by + 56, {
-    size: 16,
-    color: '#cfeaff',
-    align: 'center',
-    baseline: 'middle',
-    bold: true,
-  });
+  // Not before the first run: "0 souls" is a number with nothing to say yet.
+  if (showLair) {
+    ui.text(t('unit.souls', { n: Math.floor(meta.souls) }), ui.width / 2, by + 56, {
+      size: 16,
+      color: '#cfeaff',
+      align: 'center',
+      baseline: 'middle',
+      bold: true,
+    });
+  }
 
   drawAudioControl(ui, meta);
 
