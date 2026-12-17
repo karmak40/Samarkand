@@ -8,6 +8,7 @@ import type { World } from '../world/world';
 import { hexAlpha } from './monster-render';
 import { drawOffset } from './motion';
 import { Terrain } from './terrain';
+import { CARNAGE } from '../world/carnage';
 
 /** See `Renderer.setFixedViewport`. */
 export interface FixedViewport {
@@ -64,6 +65,8 @@ export class Renderer {
 
   /** Multiplies the automatic zoom — reels mode's "closer / wider" framing. */
   zoomScale = 1;
+  /** Carnage experiment: a narrower strip of world on a phone, so the monster reads big. */
+  closeCamera = false;
 
   private observer: ResizeObserver | null = null;
   private onOrientation: (() => void) | null = null;
@@ -218,7 +221,7 @@ export class Renderer {
     // whichever axis is more constrained wins. Landscape windows already show more
     // than this much width, so the desktop view is untouched; only narrow windows
     // pull back.
-    const MIN_VIEW_WIDTH = 460;
+    const MIN_VIEW_WIDTH = this.closeCamera ? CARNAGE.minViewWidth : 460;
     const widthZoom = this.width / MIN_VIEW_WIDTH;
 
     camera.zoom = clamp(Math.min(heightZoom, widthZoom), 0.6, 2.4) * this.zoomScale;

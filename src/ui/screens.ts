@@ -2438,6 +2438,37 @@ export function drawRoomIntro(ui: Ui, name: string, index: number, progress: num
 }
 
 /**
+ * Carnage: the moment a settlement breaks. Same place and fade as the room intro —
+ * the two bracket the room — but red, and with the count of what it cost them.
+ */
+export function drawSettlementFell(ui: Ui, name: string, kills: number, progress: number): void {
+  const alpha = clamp(progress < 0.15 ? progress / 0.15 : progress > 0.7 ? (1 - progress) / 0.3 : 1, 0, 1);
+  // A slight punch in: starts large, settles.
+  const punch = 1 + Math.max(0, 0.15 - progress) * 2;
+  ui.fittedText(t('text.settlementFallen'), ui.width / 2, ui.height / 2 - 40, {
+    size: 34 * punch,
+    color: '#d8343c',
+    align: 'center',
+    baseline: 'middle',
+    letterSpacing: 6,
+    alpha,
+    outline: true,
+    bold: true,
+    maxWidth: ui.width - 32,
+  });
+  ui.fittedText(`${name.toUpperCase()} · ${t('resultStat.killedHumans').toLowerCase()} ${kills}`, ui.width / 2, ui.height / 2 - 6, {
+    size: 14,
+    color: PALETTE.ink,
+    align: 'center',
+    baseline: 'middle',
+    letterSpacing: 2,
+    alpha,
+    outline: true,
+    maxWidth: ui.width - 40,
+  });
+}
+
+/**
  * The boss-kill beat drawn over the arena: a flash that bleaches the frame for
  * an instant, a vignette that closes in while time is slowed, and the boss's
  * name with its verdict underneath. `progress` runs 0 → 1 over the whole beat.

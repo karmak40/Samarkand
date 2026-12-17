@@ -43,6 +43,7 @@ import { DEFAULT_SPECIES_ID, resolveSpecies, speciesBody, type Species } from '.
 import { StatSheet } from '../progression/stats';
 import { SynergyTracker, synergyName, type SynergyDef } from '../progression/synergy';
 import { drawMonster } from '../render/monster-render';
+import { growthAt } from '../world/carnage';
 import type { World } from '../world/world';
 import { Combatant, type DeathContext } from './entity';
 import type { Human } from './human';
@@ -369,6 +370,18 @@ export class Monster extends Combatant {
   /** Colours the player chose to wear (see `progression/skins.ts`), or null. */
   private skin: SkinDef['colors'] = null;
 
+  /**
+   * Carnage experiment: the body grows a little with every level (`world/carnage.ts`).
+   * Off for everything else, where a level is numbers only.
+   */
+  private growsWithLevel = false;
+
+  setGrowsWithLevel(on: boolean): void {
+    if (on === this.growsWithLevel) return;
+    this.growsWithLevel = on;
+    this.refreshForm();
+  }
+
   setSkin(colors: SkinDef['colors']): void {
     this.skin = colors;
     this.refreshForm();
@@ -382,6 +395,8 @@ export class Monster extends Combatant {
 
     // Frenzy is a lighter buff with no shape of its own; give it a visible tell.
     if (this.frenzyTimer > 0) form.glowStrength += 0.35;
+
+    if (this.growsWithLevel) form.bulk *= growthAt(this.level);
 
     this.form = form;
     this.radius = form.coreRadius * form.bulk;
@@ -435,6 +450,7 @@ export class Monster extends Combatant {
     }
 
     if (levelled > 0) {
+      if (this.growsWithLevel) this.refreshForm();
       world.texts.add(this.x, this.y - this.radius - 30, t('text.levelUp', { n: this.level }), '#ffe28a', 20, 1);
       world.sound.levelUp();
       haptic('success');

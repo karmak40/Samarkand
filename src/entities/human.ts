@@ -19,6 +19,7 @@ import { type RNG } from '../core/rng';
 import { t } from '../i18n';
 import { hexAlpha, shade } from '../render/monster-render';
 import { drawGroundShadow } from '../render/shadow';
+import { CARNAGE } from '../world/carnage';
 import type { World } from '../world/world';
 import type { Building } from './building';
 import { Combatant, type DeathContext } from './entity';
@@ -191,6 +192,27 @@ export class Human extends Combatant {
   untargetable = false;
 
   /**
+   * One of the Carnage experiment's crowd (`world/carnage.ts`): a villager who is
+   * scenery as much as a target — worth a soul only now and then, and less rage.
+   */
+  crowd = false;
+  /** Seconds left before a routed villager is gone; null while the settlement holds. */
+  private routTimer: number | null = null;
+
+  /** The settlement has fallen: run, and in a moment be gone, without dying. */
+  rout(world: World): void {
+    if (!this.alive || this.routTimer !== null) return;
+    this.routTimer = CARNAGE.routSeconds + world.rng.range(0, 0.8);
+    this.panic = 1;
+    // Nothing left to fight here: the monster's swings go to whoever still is.
+    this.untargetable = true;
+  }
+
+  get routed(): boolean {
+    return this.routTimer !== null;
+  }
+
+  /**
    * The tower/wall this unit is stationed on, for turrets paired with a watchtower
    * or stronghold. While it stands, hits meant for this unit are redirected to the
    * structure instead — break the wall before the archer on it is actually
@@ -293,7 +315,8 @@ export class Human extends Combatant {
     const a = this.archetype;
 
     world.tracker.recordKill(a.id, a.name, ctx.sourceLabel, ctx.overkill);
-    world.monster.gainRage(a.role === 'boss' ? RAGE_TUNING.perBossKill : RAGE_TUNING.perKill);
+    const rage = a.role === 'boss' ? RAGE_TUNING.perBossKill : RAGE_TUNING.perKill;
+    world.monster.gainRage(this.crowd ? rage * CARNAGE.crowdRageScale : rage);
     world.sound.kill(this, Math.min(1, this.maxHp / 400));
 
     world.particles.emit({
@@ -309,8 +332,10 @@ export class Human extends Combatant {
     });
     world.decals.splatter(this.x, this.y, 40 + this.maxHp * 0.1);
 
-    world.spawnPickup('soul', this.x, this.y, a.souls * (1 + this.tier * 0.1));
-    if (world.rng.next() < a.bloodChance) {
+    if (!this.crowd || world.rng.next() < CARNAGE.crowdSoulChance) {
+      world.spawnPickup('soul', this.x, this.y, a.souls * (1 + this.tier * 0.1));
+    }
+    if (!this.crowd && world.rng.next() < a.bloodChance) {
       world.spawnPickup('blood', this.x, this.y, 6 + this.tier);
     }
     // Champions carry relics. Killing the knight is worth the risk beyond its souls.
@@ -352,6 +377,23 @@ export class Human extends Combatant {
     const dotMultiplier = this.speed > 60 ? 1.6 : 1;
     this.updateCommon(dt, world, dotMultiplier);
     if (!this.alive) return;
+
+    if (this.routTimer !== null) {
+      this.routTimer -= dt;
+      // Gone, not dead: no kill, no soul, no body — they got away.
+      if (this.routTimer <= 0) {
+        this.alive = false;
+        return;
+      }
+      const monster = world.monster;
+      const away = Math.atan2(this.y - monster.y, this.x - monster.x) + this.side * 0.35;
+      const repel = this.wallAvoidance(world);
+      const steerX = Math.cos(away) + repel.x * FLEE_WALL_AVOID_STRENGTH;
+      const steerY = Math.sin(away) + repel.y * FLEE_WALL_AVOID_STRENGTH;
+      this.state = 'flee';
+      this.moveToward(Math.atan2(steerY, steerX), dt, CARNAGE.routSpeedScale);
+      return;
+    }
 
     this.panic = Math.max(0, this.panic - dt * 0.12);
     if (this.attackCooldown > 0) this.attackCooldown -= dt;
@@ -1419,7 +1461,8 @@ export class Human extends Combatant {
       angle += (Math.PI / 2) * this.avoidDir;
     }
 
-    const target = baseSpeed * speedScale * this.statuses.moveMultiplier();
+    const crowdScale = this.crowd && this.routTimer === null ? CARNAGE.crowdSpeedScale : 1;
+    const target = baseSpeed * speedScale * crowdScale * this.statuses.moveMultiplier();
     const accel = 900;
     this.vx = damp(this.vx, Math.cos(angle) * target, accel / Math.max(60, target), dt);
     this.vy = damp(this.vy, Math.sin(angle) * target, accel / Math.max(60, target), dt);

@@ -305,6 +305,21 @@ export function drawSettings(
       commit();
     },
   });
+  y += 16;
+
+  // --- experiment ---------------------------------------------------------------
+  y = section(ui, x, y + 6, panelW, t('settings.section.experiment'));
+  y = choiceRow<boolean>(ui, x, y, panelW, {
+    label: t('settings.carnage'),
+    hint: t('settings.carnage.hint'),
+    options: [true, false],
+    current: settings.carnage,
+    labelOf: (value) => t(value ? 'common.on' : 'common.off'),
+    onPick: (value) => {
+      settings.carnage = value;
+      commit();
+    },
+  });
 
   endScrollArea();
 

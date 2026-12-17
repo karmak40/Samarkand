@@ -57,6 +57,11 @@ export interface Settings {
   analyticsAsked: boolean;
   /** Code -> action. Only the rebindable actions ever differ from the defaults. */
   bindings: Record<string, ActionName>;
+  /**
+   * The Carnage experiment (`world/carnage.ts`): crowds, trampling, settlements that
+   * fall instead of being hunted empty. Campaign runs only; off by default.
+   */
+  carnage: boolean;
 }
 
 export const SHAKE_LEVELS: readonly ShakeLevel[] = ['off', 'low', 'full'];
@@ -92,6 +97,7 @@ export function defaultSettings(): Settings {
     analytics: false,
     analyticsAsked: false,
     bindings: { ...DEFAULT_BINDINGS },
+    carnage: false,
   };
 }
 
@@ -119,6 +125,7 @@ export function sanitizeSettings(raw: unknown): Settings {
   if (data.frameCap === 30 || data.frameCap === 60) settings.frameCap = data.frameCap;
   if (typeof data.analytics === 'boolean') settings.analytics = data.analytics;
   if (typeof data.analyticsAsked === 'boolean') settings.analyticsAsked = data.analyticsAsked;
+  if (typeof data.carnage === 'boolean') settings.carnage = data.carnage;
   // A yes is only a yes if it was asked for. A save claiming consent without the
   // question on record (hand-edited, or from an unreleased build that defaulted to
   // on) goes back to asking.

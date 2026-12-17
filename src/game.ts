@@ -64,6 +64,7 @@ import {
   type ResultsView,
   drawBossSlain,
   drawRoomIntro,
+  drawSettlementFell,
 } from './ui/screens';
 import {
   type CursedOffer,
@@ -87,6 +88,7 @@ import { PALETTE, Ui } from './ui/widgets';
 import { generateHordeArena } from './world/hordegen';
 import { type HordeEventKind, HordeEvents } from './world/hordeevents';
 import { hordeDifficultyTier, isEliteWave, rollHordeWave } from './world/hordewaves';
+import { CARNAGE, planCrowd, settlementFalls } from './world/carnage';
 import { BIOME_ROOMS, generateRoom, type PlannedSpawn, type RoomPlan } from './world/roomgen';
  import {
   baselineOf,
@@ -120,6 +122,8 @@ const SIMULATION_ACTIONS: readonly ActionName[] = ['dash', 'rage'];
 /** Consecutive failed frames before the game gives up on the current screen. */
 const BROKEN_FRAME_LIMIT = 60;
 const ROOM_INTRO_DURATION = 2.4;
+/** How long the Carnage "settlement fell" banner stays up. */
+const FALL_BANNER_SECONDS = 2.2;
 
 /**
  * The boss-kill beat, in real seconds. Simulation time is slowed for the first
@@ -234,6 +238,19 @@ export class Game {
   private weekly: WeeklyModifier | null = null;
   /** The results screen's "double the souls for an ad" offer, per finished run. */
   private doubleSouls: DoubleSoulsState = 'none';
+  /**
+   * The Carnage experiment is live in this room (`world/carnage.ts`). Latched when a
+   * campaign room loads, so flipping the setting mid-fight changes nothing until the
+   * next room; every other kind of arena clears it.
+   */
+  private carnageRoom = false;
+  /** Civilians the settlement started with, crowd included — the fall rule's measure. */
+  private civiliansAtStart = 0;
+  /** Seconds left of the Carnage "settlement fell" banner. */
+  private fallBannerTimer = 0;
+  /** Kills in this room when it fell, for the banner. */
+  private fallBannerKills = 0;
+  private roomKillsAtStart = 0;
 
   /**
    * Play statistics — injected for the same reason `ads` is. The progression path of
@@ -505,6 +522,8 @@ export class Game {
     this.input.setLeftHanded(settings.leftHanded);
     // Takes shot for a promo video aren't play — reels mode never reports.
     this.analytics.setConsent(this.cinema.active ? 'denied' : consentFrom(settings.analyticsAsked, settings.analytics));
+    this.renderer.closeCamera = this.carnageRoom;
+    this.monster?.setGrowsWithLevel(this.carnageRoom);
 
     if (this.world) {
       this.world.particles.densityScale = EFFECTS_SCALE[settings.effects];
@@ -1225,6 +1244,11 @@ export class Game {
       }
       // Newcomers count toward the room's total so the progress bar stays honest.
       this.humansAtRoomStart += occupants;
+      if (this.carnageRoom) {
+        this.civiliansAtStart += occupants;
+        // A house that burns down after the settlement fell lets out people who run.
+        if (this.exitReady) for (const human of world.humans) if (human.archetype.role === 'civilian') human.rout(world);
+      }
     };
 
     world.onHumanKilled = (human, ctx) => {
@@ -1435,6 +1459,15 @@ export class Game {
     // same seed would find the same people hiding in the second village's houses.
     this.world.rng.setState(seedFrom(`${this.runRng.seed}:biome${this.biome}:node${nodeId}`));
     this.enterArena(plan, index);
+
+    // Ranked and shared runs stay as everyone else plays them.
+    this.carnageRoom = this.meta.settings.carnage && !this.isDailyRun && !this.cinema.active;
+    if (this.carnageRoom) {
+      const crowd = this.spawnHumans(planCrowd(plan, index, `${this.runRng.seed}:biome${this.biome}:node${nodeId}`), index, false);
+      for (const human of crowd) human.crowd = true;
+      this.humansAtRoomStart = this.world.humans.length;
+      this.civiliansAtStart = this.world.humans.filter((h) => h.archetype.role === 'civilian').length;
+    }
   }
 
   /**
@@ -1447,6 +1480,7 @@ export class Game {
   private enterArena(plan: RoomPlan, index: number): void {
     this.roomIndex = index;
     this.activePlan = plan;
+    this.carnageRoom = false;
     // A boss-kill beat still playing from the last room must not slow the next one.
     this.bossKillElapsed = null;
 
@@ -1483,6 +1517,8 @@ export class Game {
     this.stallDamageMark = this.tracker.totalDamageDealt;
     this.stallKillMark = this.tracker.totalKills;
     this.roomIntroTimer = ROOM_INTRO_DURATION;
+    this.fallBannerTimer = 0;
+    this.roomKillsAtStart = this.tracker.totalKills;
 
     this.tracker.beginRoom(index, plan.name);
     if (plan.isBoss) this.sound.bossSpawn(this.monster);
@@ -2021,6 +2057,7 @@ export class Game {
     this.camera.update(delta);
     if (this.hurtFlash > 0) this.hurtFlash = Math.max(0, this.hurtFlash - delta * 2.2);
     if (this.roomIntroTimer > 0) this.roomIntroTimer -= delta;
+    if (this.fallBannerTimer > 0) this.fallBannerTimer -= delta;
     this.updateAudio(delta);
   }
 
@@ -2079,6 +2116,7 @@ export class Game {
     for (const human of world.humans) {
       if (human.alive) human.update(simDt, world);
     }
+    if (this.carnageRoom && simDt > 0) this.trample();
     for (const projectile of world.projectiles) {
       if (projectile.alive) projectile.update(simDt, world);
     }
@@ -2251,11 +2289,73 @@ export class Game {
     return this.stallTimer > STALL_TIMEOUT;
   }
 
+  /**
+   * Whether this room is won. Normally: nobody left alive. Under Carnage: nobody left
+   * to fight and the people broken (`settlementFalls`) — the last few villagers are
+   * never hunted.
+   */
+  private settlementDown(): boolean {
+    const world = this.world;
+    if (!this.carnageRoom) return world.livingHumans === 0;
+    let defenders = 0;
+    let civilians = 0;
+    for (const human of world.humans) {
+      if (!human.alive || human.routed) continue;
+      if (human.archetype.role === 'civilian') civilians++;
+      else defenders++;
+    }
+    return settlementFalls({ defendersAlive: defenders, civiliansAlive: civilians, civiliansAtStart: this.civiliansAtStart });
+  }
+
+  /** Carnage: the survivors scatter and the houses go up. */
+  private breakSettlement(): void {
+    const world = this.world;
+    for (const human of world.humans) if (human.alive) human.rout(world);
+    this.fallBannerTimer = FALL_BANNER_SECONDS;
+    this.fallBannerKills = this.tracker.totalKills - this.roomKillsAtStart;
+    for (const building of world.buildings) {
+      if (!building.alive || building.profile.indestructible || building.profile.kind === 'palisade' || building.profile.kind === 'wall') continue;
+      building.ignite(CARNAGE.fallFireSeconds);
+    }
+    world.camera.shake(8);
+  }
+
+  /**
+   * Carnage: the monster's body is a weapon against anyone who can't fight back. A
+   * villager it walks into dies — the crowd parts or is crushed, which is the whole
+   * point of putting one there.
+   */
+  private trample(): void {
+    const world = this.world;
+    const monster = this.monster;
+    if (!monster.alive) return;
+    for (const human of world.humans) {
+      if (!human.alive || human.routed || human.archetype.role !== 'civilian') continue;
+      const dx = human.x - monster.x;
+      const dy = human.y - monster.y;
+      const reach = monster.radius + human.radius + 4;
+      if (dx * dx + dy * dy > reach * reach) continue;
+      human.takeDamage(
+        {
+          packets: [{ type: 'physical', amount: human.maxHp * 4 }],
+          sourceLabel: t('effect.trample'),
+          kind: 'attack',
+          knockback: 260,
+          dirX: dx,
+          dirY: dy,
+          dodgeable: false,
+        },
+        world,
+        monster,
+      );
+    }
+  }
+
   private checkRoomProgress(): void {
     const world = this.world;
 
     if (!this.exitReady) {
-      if (world.livingHumans > 0) return;
+      if (!this.settlementDown()) return;
 
       const plan = this.currentPlan;
       if (plan && !this.reinforcementsSpawned && plan.reinforcements.length > 0) {
@@ -2279,14 +2379,15 @@ export class Game {
       world.cleared = true;
       world.camera.shake(4);
       this.sound.roomCleared();
+      if (this.carnageRoom) this.breakSettlement();
 
       // Sweep the battlefield: every soul still lying around comes to you. Souls
       // are experience now, so losing track of them would silently cost levels.
       for (const pickup of world.pickups) pickup.forceAttract();
 
       // The boss-kill banner already says it, larger — a second line on top of it
-      // would only collide with it.
-      if (this.bossKillElapsed === null) world.texts.add(
+      // would only collide with it. Carnage has a banner of its own (`breakSettlement`).
+      if (this.bossKillElapsed === null && !this.carnageRoom) world.texts.add(
         this.monster.x,
         this.monster.y - 60,
         t('text.settlementFallen'),
@@ -2630,6 +2731,10 @@ export class Game {
       if (this.roomIntroTimer > 0 && this.bossKillElapsed === null && !this.cinema.hideHud) {
         const progress = 1 - this.roomIntroTimer / ROOM_INTRO_DURATION;
         drawRoomIntro(this.ui, plan.name, this.roomIndex, progress);
+      }
+
+      if (this.fallBannerTimer > 0 && this.bossKillElapsed === null && !this.cinema.hideHud) {
+        drawSettlementFell(this.ui, plan.name, this.fallBannerKills, 1 - this.fallBannerTimer / FALL_BANNER_SECONDS);
       }
 
       if (this.bossKillElapsed !== null && !this.cinema.hideHud) {
