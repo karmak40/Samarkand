@@ -21,7 +21,7 @@
     "ios:open": "npx cap open ios"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.5.3",
+    "@capacitor/cli": "^8.7.1",
     "@eslint/js": "^9.39.5",
     "@playwright/test": "^1.62.1",
     "@types/node": "^26.2.0",
