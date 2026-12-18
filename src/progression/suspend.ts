@@ -39,6 +39,13 @@ export interface SuspendedRun {
   difficultyBase: number;
   totalRunRooms: number;
   biomeStartDepth: number;
+  /** A short hunt (ends at this land's lord). Missing on older snapshots: the full climb. */
+  shortHunt?: boolean;
+  /** Whether the run's lands carry omens (`progression/omens.ts`). */
+  omens?: boolean;
+  /** Max-health multipliers events granted, and the events already met. */
+  eventMaxHp?: number[];
+  eventsSeen?: string[];
   /** `runRng` exactly as `generateBiome` found it — replays the same map and plans. */
   biomeRngState: number;
   /** ...and where `runRng`, the card pool's and the world's generators are now. */
@@ -108,7 +115,13 @@ export function parseSuspendedRun(raw: string | null): SuspendedRun | null {
   if (!isInt(data.boonsTaken) || typeof data.reviveAdUsed !== 'boolean') return null;
   if (!data.tracker || typeof data.tracker !== 'object') return null;
 
-  return { ...(data as SuspendedRun), build, savedAt: isNum(data.savedAt) ? data.savedAt : 0 };
+  return {
+    ...(data as SuspendedRun),
+    build,
+    ...(Array.isArray(data.eventMaxHp) ? { eventMaxHp: data.eventMaxHp.filter(isNum) } : {}),
+    ...(Array.isArray(data.eventsSeen) ? { eventsSeen: data.eventsSeen.filter((s) => typeof s === 'string') } : {}),
+    savedAt: isNum(data.savedAt) ? data.savedAt : 0,
+  };
 }
 
 export function loadSuspendedRun(): SuspendedRun | null {

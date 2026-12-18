@@ -21,7 +21,7 @@ export type ProgressionStatus = 'start' | 'complete' | 'fail';
 export type ResourceFlow = 'source' | 'sink';
 export type AdEventAction = 'show' | 'rewarded' | 'failed';
 /** Where a rewarded video was offered. */
-export type AdPlacement = 'revive' | 'reroll' | 'double_souls';
+export type AdPlacement = 'revive' | 'reroll' | 'double_souls' | 'tribute' | 'pact';
 
 /**
  * Where the player stands on statistics.
@@ -177,7 +177,7 @@ const GA_SEVERITY_ERROR = 4;
 
 /** Every value `resource()` may be called with must be declared before `initialize`. */
 export const RESOURCE_CURRENCIES = ['souls'] as const;
-export const RESOURCE_ITEM_TYPES = ['run', 'unlock'] as const;
+export const RESOURCE_ITEM_TYPES = ['run', 'unlock', 'tribute'] as const;
 
 /**
  * The key pair for the platform this build is running on.

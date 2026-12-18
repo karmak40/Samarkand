@@ -31,6 +31,18 @@ interface ImportMetaEnv {
   readonly VITE_ADMOB_REWARDED_UNIT_ID?: string;
 
   /**
+   * Real AdMob interstitial unit ID. Without it a real build shows no interstitials
+   * (rather than test ones); a test build uses Google's test unit.
+   */
+  readonly VITE_ADMOB_INTERSTITIAL_UNIT_ID?: string;
+
+  /**
+   * Where the web version is hosted (e.g. `https://example.com/samarkand/`). When set,
+   * a shared postcard's text carries a `?seed=…&k=…` link that opens the same run.
+   */
+  readonly VITE_PUBLIC_URL?: string;
+
+  /**
    * Comma-separated AdMob test device IDs (from logcat: "Use
    * RequestConfiguration.Builder... to get test ads on this device"). Any device
    * listed here gets test creatives even against the real ad unit ID above — put this

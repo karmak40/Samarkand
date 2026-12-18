@@ -1,4 +1,5 @@
-import { BUILDING_BURN_RATE_PER_SECOND, BUILDING_PROFILES } from '../balance';
+import { BUILDING_BURN_RATE_PER_SECOND, BUILDING_PROFILES, BUILDING_SPOILS } from '../balance';
+import { t } from '../i18n';
 import { clamp, type Rect, TAU } from '../core/math';
 import { cosmeticRng, RNG } from '../core/rng';
 import { drawGroundShadow } from '../render/shadow';
@@ -189,12 +190,31 @@ export class Building extends Entity {
       world.spawnBoon(this.x, this.y);
     }
     world.texts.add(this.x, this.y - this.rect.h / 2, this.profile.name.toUpperCase(), '#c9a227', 15);
+    this.releaseSpoils(world);
 
     // Anyone hiding inside runs out into the open.
     if (this.hiddenOccupants > 0) {
       world.onBuildingBreached?.(this, this.hiddenOccupants);
       this.hiddenOccupants = 0;
     }
+  }
+
+  /** The kind's own reward (`BUILDING_SPOILS`): food, fury, or the garrison's nerve. */
+  private releaseSpoils(world: World): void {
+    const spoils = BUILDING_SPOILS[this.profile.kind];
+    if (!spoils) return;
+    if (spoils.blood) for (let i = 0; i < spoils.blood.count; i++) world.spawnPickup('blood', this.x, this.y, spoils.blood.value);
+    if (spoils.embers) for (let i = 0; i < spoils.embers.count; i++) world.spawnPickup('ember', this.x, this.y, spoils.embers.power);
+    if (spoils.terror) {
+      const r2 = spoils.terror.range * spoils.terror.range;
+      for (const human of world.humans) {
+        if (!human.alive || human.archetype.role === 'boss') continue;
+        const dx = human.x - this.x;
+        const dy = human.y - this.y;
+        if (dx * dx + dy * dy < r2) human.witnessDeath(spoils.terror.amount * (1 - human.archetype.courage * 0.5));
+      }
+    }
+    world.texts.add(this.x, this.y - this.rect.h / 2 + 20, t(`spoils.${this.profile.kind}`), spoils.color, 13, 0.6);
   }
 
   override update(dt: number, world: World): void {
@@ -263,6 +283,28 @@ export class Building extends Entity {
       ctx.globalAlpha = this.damageFlash * 0.5;
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(-r.w / 2, -r.h / 2, r.w, r.h);
+      ctx.globalAlpha = 1;
+    }
+
+    // A small floating mark in the colour of what is inside: which building to break
+    // first is a choice, and it has to be readable before the building is broken.
+    const spoils = BUILDING_SPOILS[this.profile.kind];
+    if (spoils) {
+      const bob = Math.sin(this.age * 2.4 + this.seed) * 2;
+      const y = -r.h / 2 - 12 + bob;
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.beginPath();
+      ctx.arc(0, y, 6.5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = spoils.color;
+      ctx.beginPath();
+      ctx.moveTo(0, y - 5);
+      ctx.lineTo(4, y);
+      ctx.lineTo(0, y + 5);
+      ctx.lineTo(-4, y);
+      ctx.closePath();
+      ctx.fill();
       ctx.globalAlpha = 1;
     }
 

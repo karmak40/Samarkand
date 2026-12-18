@@ -17,6 +17,7 @@ import {
   MONSTER_BURNING_GROUND,
   ON_KILL_EFFECTS,
   SYNERGY_TUNING,
+  THRALL_TUNING,
 } from './balance';
 import { ActionBuffer } from './core/action-buffer';
 import { type AdResult, type AdService, SimulatedAdService } from './core/ads';
@@ -28,12 +29,13 @@ import { type ActionName, Input } from './core/input';
 import { clamp, TAU, type Vec2 } from './core/math';
 import { RNG, seedFrom } from './core/rng';
 import { Building } from './entities/building';
-import { Human, type HumanId } from './entities/human';
+import { Human, HUMAN_ARCHETYPES, type HumanId } from './entities/human';
+import { Thrall } from './entities/thrall';
 import { Monster } from './entities/monster';
 import { t } from './i18n';
 import { type AchievementDef } from './progression/achievements';
 import { getBoon } from './progression/boons';
-import { dailyKey, dailySeed } from './progression/daily';
+import { dailyKey, dailySeed, seedLabel } from './progression/daily';
  import { ascensionEffects, type AscensionEffects } from './progression/ascension';
 import { applyCurse, curseName, getCurse, rollCurses } from './progression/curses';
 import { type BehaviorFlag } from './progression/stats';
@@ -64,7 +66,7 @@ import {
   type ResultsView,
   drawBossSlain,
   drawRoomIntro,
-  drawSettlementFell,
+  drawCenterBanner,
 } from './ui/screens';
 import {
   type CursedOffer,
@@ -88,7 +90,24 @@ import { PALETTE, Ui } from './ui/widgets';
 import { generateHordeArena } from './world/hordegen';
 import { type HordeEventKind, HordeEvents } from './world/hordeevents';
 import { hordeDifficultyTier, isEliteWave, rollHordeWave } from './world/hordewaves';
-import { CARNAGE, planCrowd, settlementFalls } from './world/carnage';
+import { CARNAGE, escapeTarget, messengersFor, planCrowd, settlementFalls } from './world/carnage';
+import {
+  afterNemesisSlain,
+  afterNemesisWon,
+  nemesisBounty,
+  nemesisHpScale,
+  nemesisName,
+  newNemesis,
+} from './progression/nemesis';
+import { drawTributeOffer } from './ui/tribute';
+import { drawEvent, type EventView } from './ui/event';
+import { pickEvent, resolveChoice, soulsFor } from './progression/events';
+import { runEpithet } from './progression/epithet';
+import { type Omen, OMEN_MIN_RUNS, omenFacts, omenFor } from './progression/omens';
+import { openSeedEntry } from './ui/seed-entry';
+import { type Challenge, challengeFromQuery, challengeLink } from './progression/challenge';
+import { interstitialDue } from './core/ad-policy';
+import { renderPostcard, sharePostcard } from './ui/postcard';
 import { BIOME_ROOMS, generateRoom, type PlannedSpawn, type RoomPlan } from './world/roomgen';
  import {
   baselineOf,
@@ -123,7 +142,10 @@ const SIMULATION_ACTIONS: readonly ActionName[] = ['dash', 'rage'];
 const BROKEN_FRAME_LIMIT = 60;
 const ROOM_INTRO_DURATION = 2.4;
 /** How long the Carnage "settlement fell" banner stays up. */
-const FALL_BANNER_SECONDS = 2.2;
+const BANNER_SECONDS = 2.4;
+/** The Dark Pact: free drafts it starts a hunt with, and the runs before it is offered. */
+const PACT_CARDS = 2;
+const PACT_MIN_RUNS = 3;
 
 /**
  * The boss-kill beat, in real seconds. Simulation time is slowed for the first
@@ -183,6 +205,7 @@ type GameState =
   | 'mutation'
   | 'market'
   | 'cursed'
+  | 'event'
   | 'pause'
   | 'revive'
   | 'results'
@@ -244,13 +267,40 @@ export class Game {
    * next room; every other kind of arena clears it.
    */
   private carnageRoom = false;
+  /** This campaign run ends at the first land's lord (settings → short hunt). */
+  private shortHunt = false;
+  /** Whether this run's lands carry omens, and the one over the current land. */
+  private omensOn = false;
+  private omen: Omen | null = null;
+  private omenSource = '';
+  private omenAnnounce = false;
   /** Civilians the settlement started with, crowd included — the fall rule's measure. */
   private civiliansAtStart = 0;
-  /** Seconds left of the Carnage "settlement fell" banner. */
-  private fallBannerTimer = 0;
-  /** Kills in this room when it fell, for the banner. */
-  private fallBannerKills = 0;
+  /** Carnage's centre-screen banner: what it says and how long it has left. */
+  private banner = { title: '', sub: '', color: '#d8343c', timer: 0 };
+  /** Carnage: the hunter, while he is in the room. */
+  private nemesisHuman: Human | null = null;
+  private nemesisMetThisRun = false;
+  private nemesisSlainThisRun = false;
+  /** The name this run earned (`progression/epithet.ts`), fixed when it is scored. */
+  private runEpithetId = 'nameless';
+  /** The ×2 offer on the cult's tribute. */
+  private tributeAd: 'none' | 'offer' | 'watching' = 'none';
+  /** Interstitial pacing for this session — see `core/ad-policy.ts`. */
+  private runsSinceInterstitial = 0;
+  private lastInterstitialMs = Number.NEGATIVE_INFINITY;
+  private interstitialPlaying = false;
   private roomKillsAtStart = 0;
+  /** Carnage: seconds into the current room, for the alarm's fallback. */
+  private carnageRoomTime = 0;
+  /** Carnage: the alarm went up and the messengers set off. */
+  private alarmRaised = false;
+  /** Carnage: messengers who got through, waiting for the next settlement to hear them. */
+  private warnings = 0;
+  /** Carnage foretaste: lent this room, taken back when it falls. */
+  private foretasteActive = false;
+  /** Dev: force the foretaste on the next campaign room whatever the profile. */
+  private foretasteForced = false;
 
   /**
    * Play statistics — injected for the same reason `ads` is. The progression path of
@@ -381,6 +431,12 @@ export class Game {
 
   private marketOffers: MarketOffer[] = [];
   private cursedOffers: CursedOffer[] = [];
+  /** The event stop on screen, and what it has promised in drafts once left. */
+  private eventView: EventView | null = null;
+  private eventDrafts = 0;
+  /** Events shown this run, so a run does not meet the same scene twice. */
+  private readonly eventsSeen = new Set<string>();
+  private eventMaxHp: number[] = [];
   /** Where to return after a nested card draft (the market sells one). */
   private cardsReturnState: GameState | null = null;
 
@@ -503,6 +559,9 @@ export class Game {
     }
 
     this.watchFocus();
+    // Whatever the cult gathered while the game was closed. Reels mode records takes, not players.
+    if (!this.cinema.active) this.meta.collectTribute(Date.now());
+    if (!this.cinema.active) this.pendingChallenge = challengeFromQuery(window.location.search);
     this.input.setBindings(this.meta.settings.bindings);
   }
 
@@ -554,7 +613,14 @@ export class Game {
 
     window.addEventListener('blur', pause);
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) pause();
+      if (document.hidden) {
+        pause();
+        // The cult counts from the moment the player left, not from the last save.
+        this.meta.lastSeen = Date.now();
+        this.meta.save();
+      } else {
+        this.meta.collectTribute(Date.now());
+      }
     });
 
     // Coming back after minutes away, the first delta would be that whole gap. It is
@@ -582,6 +648,15 @@ export class Game {
   private resetRunState(seed: number, daily: boolean, species: Species = this.meta.species): void {
     this.ads.notifyGameplayStart();
     this.isDailyRun = daily;
+    this.shortHunt = false;
+    this.omensOn = false;
+    this.omen = null;
+    this.giftDrafts = 0;
+    this.eventsSeen.clear();
+    this.eventMaxHp = [];
+    this.eventView = null;
+    this.eventDrafts = 0;
+    this.challengeRun = null;
     this.earnedTrials = [];
     this.runRng = new RNG(seed);
     this.tracker = new RunStats(seed);
@@ -617,6 +692,12 @@ export class Game {
     this.lesson = null;
     this.lessonDoneFor = 0;
     this.reviveAdUsed = false;
+    this.warnings = 0;
+    this.foretasteActive = false;
+    this.monster?.setForetaste(false);
+    this.nemesisHuman = null;
+    this.nemesisMetThisRun = false;
+    this.nemesisSlainThisRun = false;
     this.reviveView.phase = 'offer';
     this.roomProgress = null;
     this.quitting = false;
@@ -669,12 +750,18 @@ export class Game {
    * seed is all it takes to give every player the identical run — the map, the
    * settlements, the relics and the order cards come up in.
    */
-  private beginRun(seed = (Math.random() * 0xffffffff) >>> 0, daily = false): void {
+  /** `plain`: from the very start whatever the profile prefers — a friend's seed. */
+  private beginRun(seed = (Math.random() * 0xffffffff) >>> 0, daily = false, plain = false): void {
     this.resetRunState(seed, daily);
+    // A daily is the same for everyone, so it is always the full climb.
+    this.shortHunt = !daily && this.meta.settings.shortHunt && !this.cinema.active;
+    // A friend's seed carries its omens whoever plays it; otherwise the first few
+    // hunts learn the plain rules before the lands start bending them.
+    this.omensOn = !daily && !this.cinema.active && (plain || this.meta.lifetime.runs >= OMEN_MIN_RUNS);
     this.hordeLevel = null;
     // A daily is compared against every other player on the same seed, so it is
     // always played on the plain rung, whatever the ladder is set to.
-    if (!daily) this.applyAscension(this.meta.selectedAscension);
+    if (!daily) this.applyAscension(plain ? 0 : this.meta.selectedAscension);
     else {
       this.dailyDay = dailyKey();
       this.applyWeekly(weeklyModifierFor(this.dailyDay));
@@ -683,14 +770,14 @@ export class Game {
     // A checkpoint taken on another rung, or kept while the rung forbids them,
     // is not a head start this run may take — and left in place it would block
     // this run's own checkpoints, which only ever move forward.
-    if (!daily && this.meta.hasCheckpoint && !this.meta.canResumeCheckpoint) this.meta.clearCheckpoint();
+    if (!daily && !plain && this.meta.hasCheckpoint && !this.meta.canResumeCheckpoint) this.meta.clearCheckpoint();
 
     // A daily always starts at the true beginning regardless of a pending
     // checkpoint or a preferred biome. Everything else resumes from wherever the last non-victorious
     // run's third room landed, same reasoning as the biome preference below:
     // asking the player to re-clear ground they already paid for in blood would
     // be friction, not a decision.
-    if (!daily && this.meta.canResumeCheckpoint) {
+    if (!daily && !plain && this.meta.canResumeCheckpoint) {
       const startDepth = Math.min(this.meta.checkpointDepth, BIOME_ROOMS - 2);
       const base = (this.meta.checkpointBiome - 1) * BIOME_ROOMS + startDepth;
       this.generateBiome(this.meta.checkpointBiome, base, TOTAL_DEPTHS, startDepth);
@@ -698,7 +785,7 @@ export class Game {
       // roster tuned for whatever the run had already grown into — replay the
       // build the checkpoint was taken with rather than just its depth.
       if (this.meta.checkpointBuild) this.applyCheckpointBuild(this.meta.checkpointBuild);
-    } else if (!daily && this.meta.selectedStartBiome >= 2 && this.ascension.level === 0) {
+    } else if (!daily && !plain && this.meta.selectedStartBiome >= 2 && this.ascension.level === 0) {
       // (A rung above zero is always the whole climb from the first biome: the
       // ladder measures a full campaign, not its last act.)
       // Biomes reached in a past run are a standing preference, same as the
@@ -710,7 +797,7 @@ export class Game {
     } else {
       // The first biome's map and every arena behind it come from the seed, so a
       // run is fully reproducible — including which branches were on offer.
-      this.generateBiome(1, 0, TOTAL_DEPTHS);
+      this.generateBiome(1, 0, this.shortHunt ? BIOME_ROOMS : TOTAL_DEPTHS);
     }
     this.reportRunStart();
   }
@@ -754,13 +841,45 @@ export class Game {
     }
   }
 
+  /**
+   * Put the land under its omen (or none), lifting the last land's first. Enemy
+   * health, damage and head count are read where humans and rooms are built; the
+   * monster's share is stat modifiers under the omen's name and a soul multiplier.
+   */
+  private applyOmen(omen: Omen | null): void {
+    const previous = this.omen;
+    if (previous) {
+      this.monster.stats.removeBySource(this.omenSource);
+      this.monster.soulGainMultiplier /= previous.soulGain ?? 1;
+    }
+    this.omen = omen;
+    if (!omen) {
+      if (previous) this.monster.syncMaxHp(false);
+      return;
+    }
+    this.omenSource = t('omen.source', { name: t(`omen.${omen.id}.name`) });
+    this.monster.soulGainMultiplier *= omen.soulGain ?? 1;
+    for (const mod of omen.monster ?? []) this.monster.stats.addModifier({ ...mod, source: this.omenSource });
+    this.monster.syncMaxHp(false);
+    this.omenAnnounce = true;
+    this.analytics.design(['run', 'omen', omen.id]);
+  }
+
+  private omenFactsLine(omen: Omen): string {
+    return omenFacts(omen)
+      .map((f) => t(`omen.fact.${f.key}`, { v: f.n > 0 ? `+${f.n}%` : `−${-f.n}%` }))
+      .join(' · ');
+  }
+
   /** A human built for this run: its depth's strength, plus the rung's. */
   private makeHuman(id: HumanId, x: number, y: number, tier: number): Human {
     const human = new Human(id, x, y, tier);
     this.tracker.recordEncounter(id);
     const a = this.ascension;
-    if (a.enemyHp !== 1 || a.enemyDamage !== 1 || a.bossHp !== 1) {
-      human.strengthen(a.enemyHp * (human.archetype.role === 'boss' ? a.bossHp : 1), a.enemyDamage);
+    const hp = a.enemyHp * (this.omen?.enemyHp ?? 1);
+    const damage = a.enemyDamage * (this.omen?.enemyDamage ?? 1);
+    if (hp !== 1 || damage !== 1 || a.bossHp !== 1) {
+      human.strengthen(hp * (human.archetype.role === 'boss' ? a.bossHp : 1), damage);
     }
     return human;
   }
@@ -791,9 +910,11 @@ export class Game {
     this.totalRunRooms = totalRunRooms;
     this.biomeStartDepth = startDepth;
     this.biomeRngState = this.runRng.getState();
+    this.applyOmen(this.omensOn ? omenFor(this.runRng.seed, biome) : null);
     this.runMap = generateRunMap(BIOME_ROOMS - startDepth, this.runRng.fork());
 
     const planRng = this.runRng.fork();
+    const budget = this.ascension.enemyBudget * (this.omen?.enemyBudget ?? 1);
     this.plansByNode = new Map();
     for (const node of this.runMap.nodes) {
       if (!isArenaNode(node.kind)) continue;
@@ -801,7 +922,7 @@ export class Game {
       this.plansByNode.set(
         node.id,
         generateRoom(difficultyBase + node.depth, planRng, request, biome, {
-          enemyBudget: this.ascension.enemyBudget !== 1 ? this.ascension.enemyBudget : undefined,
+          enemyBudget: budget !== 1 ? budget : undefined,
           reinforcementChance: this.ascension.reinforcementChance ?? undefined,
         }),
       );
@@ -977,6 +1098,10 @@ export class Game {
       case 'cursed':
         this.openCursedAltar();
         break;
+
+      case 'event':
+        this.openEvent();
+        break;
     }
   }
 
@@ -1009,6 +1134,16 @@ export class Game {
     }
 
     if (node && node.kind === 'boss') {
+      // A short hunt ends with the land's lord: a whole victory, and the next land
+      // opens as a place to start from, same as climbing into it would.
+      if (this.shortHunt) {
+        if (this.biome < 3) this.meta.recordBiomeReached(this.biome + 1);
+        this.tracker.outcome = 'victory';
+        this.sound.victory();
+        if (!this.isDailyRun) this.meta.clearCheckpoint();
+        this.finishRun();
+        return;
+      }
       if (this.biome === 1) {
         // Permanent the instant the boss falls, independent of how the run
         // subsequently ends — dying partway through the war-camp must not cost
@@ -1057,6 +1192,8 @@ export class Game {
       difficultyBase: this.difficultyBase,
       totalRunRooms: this.totalRunRooms,
       biomeStartDepth: this.biomeStartDepth,
+      shortHunt: this.shortHunt,
+      omens: this.omensOn,
       biomeRngState: this.biomeRngState,
       runRngState: this.runRng.getState(),
       skillRngState: this.skillPool.rngState,
@@ -1069,6 +1206,8 @@ export class Game {
       hp: this.monster.hp,
       soulsThisRun: this.monster.soulsThisRun,
       marketMaxHp: [...this.marketMaxHp],
+      eventMaxHp: [...this.eventMaxHp],
+      eventsSeen: [...this.eventsSeen],
       boonsTaken: this.monster.boonsTaken,
       reviveAdUsed: this.reviveAdUsed,
       tracker: this.tracker.serialize(),
@@ -1126,6 +1265,8 @@ export class Game {
     }
 
     this.runRng.setState(run.biomeRngState);
+    this.shortHunt = run.shortHunt === true;
+    this.omensOn = run.omens === true;
     this.generateBiome(run.biome, run.difficultyBase, run.totalRunRooms, run.biomeStartDepth);
     const ids = run.pendingNodeId === null ? run.visitedNodes : [...run.visitedNodes, run.pendingNodeId];
     if (ids.some((id) => !this.runMap.nodes[id])) {
@@ -1143,6 +1284,11 @@ export class Game {
       this.monster.stats.addModifier({ key: 'maxHp', flat: amount, source: t('offer.maxHp.name') });
     }
     this.marketMaxHp = [...run.marketMaxHp];
+    for (const mult of run.eventMaxHp ?? []) {
+      this.monster.stats.addModifier({ key: 'maxHp', mult, source: t('event.well.title') });
+    }
+    this.eventMaxHp = [...(run.eventMaxHp ?? [])];
+    for (const id of run.eventsSeen ?? []) this.eventsSeen.add(id);
     this.monster.syncMaxHp(true);
     this.monster.hp = Math.min(this.monster.maxHp, run.hp);
     this.monster.soulsThisRun = run.soulsThisRun;
@@ -1252,6 +1398,22 @@ export class Game {
     };
 
     world.onHumanKilled = (human, ctx) => {
+      if (human === this.nemesisHuman && this.meta.hunter) {
+        const rank = this.meta.hunter.rank;
+        const bounty = nemesisBounty(rank);
+        world.spawnPickup('soul', human.x, human.y, bounty);
+        this.meta.hunter = afterNemesisSlain(this.meta.hunter);
+        this.nemesisSlainThisRun = true;
+        this.nemesisHuman = null;
+        this.showBanner(t('nemesis.slain'), t('nemesis.slainSub', { n: bounty }), '#ffcf5a');
+        world.camera.shake(12);
+        haptic('heavy');
+        this.analytics.design(['nemesis', 'slain', `rank${rank}`]);
+      }
+      if (human.messenger && this.carnageRoom && this.alarmRaised) {
+        world.spawnPickup('soul', human.x, human.y, CARNAGE.messengerBounty);
+        world.texts.add(human.x, human.y - 40, t('carnage.messengerCaught'), '#ffcf5a', 18, 1);
+      }
       this.applyOnKillEffects(human, ctx.sourceLabel);
       if (human.archetype.role === 'boss') this.beginBossKill(human);
     };
@@ -1326,6 +1488,26 @@ export class Game {
     const stats = this.monster.stats;
     const world = this.world;
     const areaSize = stats.get('areaSize');
+
+    // Contagion: the dead get up. A thrall's own kills land here too, which is what
+    // lets it spread through a crowd.
+    if (stats.has('raiseThrall') && world.thralls.length < THRALL_TUNING.maxAlive) {
+      if (world.rng.next() < THRALL_TUNING.chancePerStack * stats.count('raiseThrall')) {
+        world.thralls.push(new Thrall(human.x, human.y, stats.get('damage') * THRALL_TUNING.damageFraction));
+        world.particles.emit({
+          count: 10,
+          x: human.x,
+          y: human.y,
+          color: '#b6ff7a',
+          shape: 'ember',
+          speed: [30, 120],
+          size: [2, 4],
+          life: [0.3, 0.7],
+          additive: true,
+          gravity: -80,
+        });
+      }
+    }
 
     if (stats.has('explodeOnKill')) {
       const cfg = ON_KILL_EFFECTS.explodeOnKill;
@@ -1465,8 +1647,167 @@ export class Game {
     if (this.carnageRoom) {
       const crowd = this.spawnHumans(planCrowd(plan, index, `${this.runRng.seed}:biome${this.biome}:node${nodeId}`), index, false);
       for (const human of crowd) human.crowd = true;
+      this.pickMessengers(crowd, index);
+      this.garrisonWarned(plan, index);
       this.humansAtRoomStart = this.world.humans.length;
       this.civiliansAtStart = this.world.humans.filter((h) => h.archetype.role === 'civilian').length;
+      this.carnageRoomTime = 0;
+      this.alarmRaised = false;
+      if (!this.nemesisMetThisRun && !plan.isBoss) {
+        const wanted = CARNAGE.nemesisDepths[this.runRng.seed % CARNAGE.nemesisDepths.length]!;
+        if (this.runMap.nodes[nodeId]!.depth >= wanted) this.spawnNemesis(plan, index);
+      }
+      const firstRoom = this.tracker.roomsCleared === 0;
+      // A brand-new player's first fight — never a run on a ladder rung, which no
+      // first-timer stands on.
+      const firstEver = this.meta.lifetime.runs === 0 && this.ascension.level === 0;
+      if (firstRoom && (firstEver || this.foretasteForced)) this.beginForetaste();
+    }
+  }
+
+  /**
+   * Carnage, a new player's first room: the monster as it could be — huge, glowing,
+   * four times the damage. Taken back the moment the room falls, with one line saying
+   * so. The first minute shows what the run is for instead of only promising it.
+   */
+  private beginForetaste(): void {
+    this.foretasteForced = false;
+    this.foretasteActive = true;
+    const stats = this.monster.stats;
+    stats.addModifier({ key: 'damage', mult: CARNAGE.foretasteDamageMult - 1, source: 'foretaste' });
+    stats.addModifier({ key: 'maxHp', flat: CARNAGE.foretasteMaxHp, source: 'foretaste' });
+    stats.addModifier({ key: 'moveSpeed', mult: CARNAGE.foretasteMoveSpeed, source: 'foretaste' });
+    this.monster.syncMaxHp(true);
+    this.monster.setForetaste(true);
+    this.world.texts.add(this.monster.x, this.monster.y - 90, t('carnage.foretaste'), '#ffcf5a', 20, 1);
+  }
+
+  private endForetaste(): void {
+    if (!this.foretasteActive) return;
+    this.foretasteActive = false;
+    this.monster.stats.removeBySource('foretaste');
+    this.monster.syncMaxHp(false);
+    this.monster.setForetaste(false);
+    this.showBanner(t('carnage.foretasteGoneTitle'), t('carnage.foretasteGone'), '#c9b6ff');
+    this.world.particles.ring(this.monster.x, this.monster.y, '#c9b6ff', 140, 0.9);
+    this.world.camera.shake(6);
+    haptic('heavy');
+  }
+
+  /** Two moments can land in one step (a room falls and the foretaste ends): they queue. */
+  private readonly bannerQueue: Array<{ title: string; sub: string; color: string }> = [];
+
+  private showBanner(title: string, sub: string, color: string): void {
+    if (this.banner.timer > 0) {
+      this.bannerQueue.push({ title, sub, color });
+      return;
+    }
+    this.banner = { title, sub, color, timer: BANNER_SECONDS };
+  }
+
+  /**
+   * Carnage: the hunter steps into this room — a knight with a name over his head,
+   * scaled by rank, who already knows where the monster is.
+   */
+  private spawnNemesis(plan: RoomPlan, index: number): void {
+    this.nemesisMetThisRun = true;
+    const hunter = (this.meta.hunter ??= newNemesis(this.runRng.seed));
+    // As far from the entrance as the garrison stands: he walks the length of the
+    // settlement to you, which gives the banner time to be read.
+    let spot = { x: plan.bounds.x + plan.bounds.w / 2, y: plan.bounds.y + plan.bounds.h / 2 };
+    let best = -1;
+    for (const s of plan.spawns) {
+      const d = Math.hypot(s.x - plan.monsterStart.x, s.y - plan.monsterStart.y);
+      if (d > best) {
+        best = d;
+        spot = { x: s.x, y: s.y };
+      }
+    }
+    const human = this.makeHuman('knight', spot.x, spot.y, index + hunter.rank * 2);
+    human.maxHp *= nemesisHpScale(hunter.rank);
+    human.hp = human.maxHp;
+    human.title = `${nemesisName(hunter)} · ${t('nemesis.rank', { n: hunter.rank })}`;
+    this.world.addHuman(human);
+    human.alert();
+    this.nemesisHuman = human;
+    this.humansAtRoomStart = this.world.humans.length;
+    this.showBanner(
+      t('nemesis.arrives'),
+      hunter.victories > 0 ? `${nemesisName(hunter)} · ${t('nemesis.remembers', { n: hunter.victories })}` : nemesisName(hunter),
+      '#ffcf5a',
+    );
+    this.sound.bossSpawn(this.monster);
+    this.analytics.design(['nemesis', 'met', `rank${hunter.rank}`]);
+  }
+
+  /** Dev: the next campaign room opens with the foretaste, even on an old profile. */
+  debugForetaste(): void {
+    this.foretasteForced = true;
+  }
+
+  /** Carnage: who will run for help once the alarm goes up. Far from the entrance first. */
+  private pickMessengers(crowd: readonly Human[], index: number): void {
+    const start = this.monster;
+    const ranked = [...crowd].sort(
+      (a, b) => Math.hypot(b.x - start.x, b.y - start.y) - Math.hypot(a.x - start.x, a.y - start.y),
+    );
+    // From the far half, at random, so it is not always the same corner.
+    const pool = ranked.slice(0, Math.max(1, Math.ceil(ranked.length / 2)));
+    const count = Math.min(pool.length, messengersFor(index));
+    for (const human of this.world.rng.sample(pool, count)) human.messenger = true;
+  }
+
+  /**
+   * Carnage: messengers who escaped the last settlement warned this one. It fields
+   * extra defenders, drawn from its own garrison's kinds so they fit its depth.
+   */
+  private garrisonWarned(plan: RoomPlan, index: number): void {
+    if (this.warnings <= 0) return;
+    const kinds = plan.spawns.filter((s) => {
+      const role = HUMAN_ARCHETYPES[s.id].role;
+      return role !== 'civilian' && role !== 'boss' && s.mountedBuildingIndex === undefined;
+    });
+    if (kinds.length === 0) {
+      this.warnings = 0;
+      return;
+    }
+    const extra: PlannedSpawn[] = [];
+    const count = this.warnings * CARNAGE.warnedDefenders;
+    for (let i = 0; i < count; i++) {
+      const base = this.world.rng.pick(kinds);
+      extra.push({ id: base.id, x: base.x + this.world.rng.range(-40, 40), y: base.y + this.world.rng.range(-40, 40) });
+    }
+    this.spawnHumans(extra, index, false);
+    this.world.texts.add(this.monster.x, this.monster.y - 70, t('carnage.warned', { n: count }), '#ff6b6b', 18, 1);
+    this.warnings = 0;
+  }
+
+  /**
+   * Carnage, every step: the alarm goes up at the first kill (or soon anyway), the
+   * messengers set off, and any who made it to the edge are counted.
+   */
+  private updateMessengers(dt: number): void {
+    const world = this.world;
+    this.carnageRoomTime += dt;
+    if (!this.alarmRaised && !this.exitReady) {
+      const killed = this.tracker.totalKills > this.roomKillsAtStart;
+      if (killed || this.carnageRoomTime > CARNAGE.alarmFallbackSeconds) {
+        this.alarmRaised = true;
+        const plan = this.currentPlan;
+        for (const human of world.humans) {
+          if (!human.alive || !human.messenger || human.routed || !plan) continue;
+          human.sendAsMessenger(escapeTarget(human, plan.bounds, plan.wallThickness));
+          world.texts.add(human.x, human.y - 34, t('carnage.messenger'), '#ff3b3b', 16, 1);
+        }
+        this.sound.bossSpawn(this.monster);
+      }
+    }
+    for (const human of world.humans) {
+      if (!human.escaped) continue;
+      human.escaped = false;
+      this.warnings++;
+      world.texts.add(this.monster.x, this.monster.y - 60, t('carnage.messengerEscaped'), '#ff6b6b', 16, 1);
+      haptic('hurt');
     }
   }
 
@@ -1517,7 +1858,13 @@ export class Game {
     this.stallDamageMark = this.tracker.totalDamageDealt;
     this.stallKillMark = this.tracker.totalKills;
     this.roomIntroTimer = ROOM_INTRO_DURATION;
-    this.fallBannerTimer = 0;
+    this.banner.timer = 0;
+    this.bannerQueue.length = 0;
+    // The land's omen is named over its first fight, once the room's title has gone.
+    if (this.omenAnnounce && this.omen) {
+      this.omenAnnounce = false;
+      this.showBanner(t('omen.banner', { name: t(`omen.${this.omen.id}.name`) }), this.omenFactsLine(this.omen), this.omen.color);
+    }
     this.roomKillsAtStart = this.tracker.totalKills;
 
     this.tracker.beginRoom(index, plan.name);
@@ -1552,6 +1899,11 @@ export class Game {
 
   private completeRoom(): void {
     this.tracker.endRoom(this.monster.healthFraction);
+    // One more ember on the ash map. Campaign and daily lands only: the Horde's arena
+    // and the boss rush are not places on it.
+    if (this.hordeLevel === null && this.bossRushStage === null && !this.cinema.active) {
+      this.meta.burnSettlement(this.biome);
+    }
     if (this.roomProgress) {
       // Score is the health left, in percent: a room everyone clears on 5% is a wall,
       // one they clear on 95% is filler — the pass rate alone can't tell those apart.
@@ -1683,6 +2035,88 @@ export class Game {
     this.state = 'cursed';
   }
 
+  /** An event stop: one scene this run has not shown yet. */
+  private openEvent(): void {
+    const event = pickEvent(this.runRng, this.eventsSeen);
+    this.eventsSeen.add(event.id);
+    this.eventView = { event, outcomeKey: null, souls: this.monster.souls };
+    this.eventDrafts = 0;
+    this.state = 'event';
+    this.analytics.design(['event', 'open', event.id]);
+  }
+
+  private chooseEvent(index: number): void {
+    const view = this.eventView;
+    if (!view || view.outcomeKey !== null) return;
+    const choice = view.event.choices[index];
+    if (!choice) return;
+    const cost = choice.costSouls ?? 0;
+    if (this.monster.souls < cost) return;
+    this.monster.souls -= cost;
+
+    const outcomeIndex = resolveChoice(choice, this.runRng);
+    const outcome = choice.outcomes[outcomeIndex]!;
+    const depth = this.roomIndex;
+    const source = t(`event.${view.event.id}.title`);
+    for (const effect of outcome.effects) {
+      switch (effect.kind) {
+        case 'heal':
+          this.monster.hp = Math.min(this.monster.maxHp, this.monster.hp + this.monster.maxHp * effect.fraction);
+          break;
+        case 'hurt':
+          this.monster.hp = Math.max(1, this.monster.hp - this.monster.maxHp * effect.fraction);
+          break;
+        case 'souls':
+          this.monster.souls += soulsFor(effect, depth);
+          break;
+        case 'draft':
+          this.eventDrafts += effect.count;
+          break;
+        case 'curse': {
+          const curse = rollCurses(this.runRng, this.monster.curses, 1)[0];
+          if (curse) {
+            applyCurse(curse, this.monster.stats);
+            this.monster.curses.add(curse.id);
+            this.tracker.recordCurse(curse.id, curseName(curse));
+            this.monster.syncMaxHp(false);
+          }
+          break;
+        }
+        case 'maxHp':
+          this.monster.stats.addModifier({ key: 'maxHp', mult: effect.mult, source });
+          this.eventMaxHp.push(effect.mult);
+          this.monster.syncMaxHp(false);
+          break;
+        case 'hunter':
+          if (this.meta.settings.carnage) {
+            this.meta.hunter = this.meta.hunter
+              ? { ...this.meta.hunter, rank: Math.min(CARNAGE.nemesisMaxRank, this.meta.hunter.rank + 1) }
+              : newNemesis(this.runRng.seed, 2);
+          }
+          break;
+      }
+    }
+    // An outcome with a coin toss names which side it fell on; a sure one has one text.
+    const suffix = choice.outcomes.length > 1 ? `.${outcomeIndex}` : '';
+    view.outcomeKey = `event.${view.event.id}.${choice.id}.result${suffix}`;
+    this.sound.mutation();
+    this.analytics.design(['event', 'choose', view.event.id, choice.id]);
+  }
+
+  private leaveEvent(): void {
+    this.eventView = null;
+    const drafts = this.eventDrafts;
+    this.eventDrafts = 0;
+    this.returnToMap();
+    if (drafts > 0) {
+      this.monster.pendingLevels += drafts;
+      this.giftDrafts = drafts;
+      this.giftKind = 'event';
+      this.draftResumeState = this.state;
+      if (!this.offerCards()) this.draftResumeState = null;
+    }
+  }
+
   private takeCursedOffer(index: number): void {
     const offer = this.cursedOffers[index];
     if (!offer) return;
@@ -1733,6 +2167,28 @@ export class Game {
 
   private finishRun(): void {
     this.ads.notifyGameplayStop();
+    const tr = this.tracker;
+    this.runEpithetId = runEpithet({
+      kills: tr.totalKills,
+      buildings: tr.buildingsDestroyed,
+      roomsCleared: tr.roomsCleared,
+      timesHit: tr.timesHit,
+      bestKillStreak: tr.bestKillStreak,
+      outcome: tr.outcome,
+      damageByType: tr.damageDealtByType,
+      totalDamage: tr.totalDamageDealt,
+      thrallKills: tr.damageBySource.get(t('effect.thrall'))?.kills ?? 0,
+      possessedKills: tr.damageBySource.get(t('effect.possessed'))?.kills ?? 0,
+      nemesisSlain: this.nemesisSlainThisRun,
+    });
+    this.analytics.design(['epithet', this.runEpithetId]);
+    this.runsSinceInterstitial++;
+    // The hunter was still standing when the monster fell: he comes back for it.
+    if (this.nemesisHuman?.alive && !this.monster.alive && this.meta.hunter) {
+      this.meta.hunter = afterNemesisWon(this.meta.hunter);
+      this.analytics.design(['nemesis', 'won', `rank${this.meta.hunter.rank}`]);
+    }
+    this.nemesisHuman = null;
     // Scored, so nothing is left to resume. A Horde run or a boss rush never wrote a
     // snapshot, and must not wipe the campaign run that may be waiting behind it.
     if (this.hordeLevel === null && this.bossRushStage === null) {
@@ -1993,6 +2449,7 @@ export class Game {
       case 'map':
       case 'market':
       case 'cursed':
+      case 'event':
         if (this.input.consumePress('pause')) {
           this.pauseReturnState = this.state;
           this.state = 'pause';
@@ -2057,7 +2514,12 @@ export class Game {
     this.camera.update(delta);
     if (this.hurtFlash > 0) this.hurtFlash = Math.max(0, this.hurtFlash - delta * 2.2);
     if (this.roomIntroTimer > 0) this.roomIntroTimer -= delta;
-    if (this.fallBannerTimer > 0) this.fallBannerTimer -= delta;
+    // A banner waits out the room's own title card rather than printing over it.
+    if (this.banner.timer > 0 && this.roomIntroTimer <= 0) {
+      this.banner.timer -= delta;
+      const next = this.banner.timer <= 0 ? this.bannerQueue.shift() : undefined;
+      if (next) this.banner = { ...next, timer: BANNER_SECONDS };
+    }
     this.updateAudio(delta);
   }
 
@@ -2116,7 +2578,13 @@ export class Game {
     for (const human of world.humans) {
       if (human.alive) human.update(simDt, world);
     }
-    if (this.carnageRoom && simDt > 0) this.trample();
+    for (const thrall of world.thralls) {
+      if (thrall.alive) thrall.update(simDt, world);
+    }
+    if (this.carnageRoom && simDt > 0) {
+      this.trample();
+      this.updateMessengers(simDt);
+    }
     for (const projectile of world.projectiles) {
       if (projectile.alive) projectile.update(simDt, world);
     }
@@ -2300,7 +2768,8 @@ export class Game {
     let defenders = 0;
     let civilians = 0;
     for (const human of world.humans) {
-      if (!human.alive || human.routed) continue;
+      // A messenger on the run is a chase of its own, not part of the settlement's nerve.
+      if (!human.alive || human.routed || human.carryingAlarm) continue;
       if (human.archetype.role === 'civilian') civilians++;
       else defenders++;
     }
@@ -2310,9 +2779,14 @@ export class Game {
   /** Carnage: the survivors scatter and the houses go up. */
   private breakSettlement(): void {
     const world = this.world;
-    for (const human of world.humans) if (human.alive) human.rout(world);
-    this.fallBannerTimer = FALL_BANNER_SECONDS;
-    this.fallBannerKills = this.tracker.totalKills - this.roomKillsAtStart;
+    for (const human of world.humans) if (human.alive && !human.carryingAlarm) human.rout(world);
+    const plan = this.currentPlan;
+    const kills = this.tracker.totalKills - this.roomKillsAtStart;
+    this.showBanner(
+      t('text.settlementFallen'),
+      `${(plan?.name ?? '').toUpperCase()} · ${t('resultStat.killedHumans').toLowerCase()} ${kills}`,
+      '#d8343c',
+    );
     for (const building of world.buildings) {
       if (!building.alive || building.profile.indestructible || building.profile.kind === 'palisade' || building.profile.kind === 'wall') continue;
       building.ignite(CARNAGE.fallFireSeconds);
@@ -2380,6 +2854,7 @@ export class Game {
       world.camera.shake(4);
       this.sound.roomCleared();
       if (this.carnageRoom) this.breakSettlement();
+      this.endForetaste();
 
       // Sweep the battlefield: every soul still lying around comes to you. Souls
       // are experience now, so losing track of them would silently cost levels.
@@ -2563,14 +3038,50 @@ export class Game {
       return;
     }
 
+    if (this.state === 'menu' && this.meta.tributePending > 0 && !this.cinema.active) {
+      drawMenuBackdrop(this.ui, this.menuTime);
+      if (this.tributeAd === 'none' && this.ads.isRewardedAdAvailable()) this.tributeAd = 'offer';
+      const answer = drawTributeOffer(this.ui, this.meta.tributePending, this.tributeAd);
+      if (answer === 'take') this.bankTribute(1);
+      if (answer === 'double' && this.tributeAd === 'offer') {
+        this.tributeAd = 'watching';
+        this.analytics.ad('show', 'tribute', this.ads.sdkName);
+        this.ads
+          .showRewardedAd()
+          .then((result) => {
+            this.reportAdResult(result, 'tribute');
+            if (result === 'completed') this.bankTribute(2);
+            else this.tributeAd = result === 'unavailable' ? 'none' : 'offer';
+          })
+          .catch(() => {
+            this.tributeAd = 'none';
+          });
+      }
+      this.applyCursor();
+      return;
+    }
+
     if (this.state === 'menu') {
       // The menu widget edits the profile directly; push the result into the mix.
       this.audio.setVolume(this.meta.volume);
       this.audio.setMuted(this.meta.muted);
       this.ambience.quiet();
 
-      const action = drawMainMenu(this.ui, this.meta, this.menuTime, this.touchActive(), this.resumableRun);
+      const pactShown = this.pactOffer();
+      const offered = this.pendingChallenge
+        ? { seed: seedLabel(this.pendingChallenge.seed), kills: this.pendingChallenge.kills }
+        : null;
+      const action = this.seedEntryOpen
+        ? 'none'
+        : drawMainMenu(this.ui, this.meta, this.menuTime, this.touchActive(), this.resumableRun, pactShown, offered);
+      if (action === 'challenge' && this.pendingChallenge) {
+        const challenge = this.pendingChallenge;
+        this.pendingChallenge = null;
+        this.beginChallenge(challenge);
+      }
+      if (action === 'seed') this.enterSeed();
       if (action === 'start') this.beginRun();
+      if (action === 'pact' && pactShown === 'offer') this.watchPact();
       if (action === 'resume') this.resumeRun();
       if (action === 'daily') this.beginRun(dailySeed(), true);
       if (action === 'horde') this.state = 'hordeMenu';
@@ -2676,7 +3187,7 @@ export class Game {
 
     // Between-stop screens stand alone: there is no arena behind them, and before
     // the first fight there is no world to draw at all.
-    if (this.state === 'map' || this.state === 'market' || this.state === 'cursed') {
+    if (this.state === 'map' || this.state === 'market' || this.state === 'cursed' || this.state === 'event') {
       this.drawBetweenStops();
       if (!this.cinema.hideHud) this.drawPauseIcon();
       this.applyCursor();
@@ -2733,8 +3244,8 @@ export class Game {
         drawRoomIntro(this.ui, plan.name, this.roomIndex, progress);
       }
 
-      if (this.fallBannerTimer > 0 && this.bossKillElapsed === null && !this.cinema.hideHud) {
-        drawSettlementFell(this.ui, plan.name, this.fallBannerKills, 1 - this.fallBannerTimer / FALL_BANNER_SECONDS);
+      if (this.banner.timer > 0 && this.bossKillElapsed === null && !this.cinema.hideHud) {
+        if (this.roomIntroTimer <= 0) drawCenterBanner(this.ui, this.banner.title, this.banner.sub, this.banner.color, 1 - this.banner.timer / BANNER_SECONDS);
       }
 
       if (this.bossKillElapsed !== null && !this.cinema.hideHud) {
@@ -2824,9 +3335,16 @@ export class Game {
           ascension: { level: this.ascension.level, opened: this.ascensionOpened },
           doubleSouls: this.doubleSouls,
           quests: this.meta.lastQuestsCompleted,
+          streak: { count: this.meta.streak.count, reward: this.meta.lastStreakReward },
+          epithet: t(`epithet.${this.runEpithetId}`),
+          challenge:
+            this.challengeRun && this.challengeRun.kills !== null
+              ? { theirs: this.challengeRun.kills, yours: this.tracker.totalKills }
+              : undefined,
           board: this.boardSubmit,
           goal: nextGoal(this.meta.unlocked, this.meta.souls),
         }, this.resultsView);
+        if (action === 'share') this.shareRun();
         if (action === 'submit' && (this.boardSubmit.phase === 'offer' || this.boardSubmit.phase === 'failed')) this.submitBoard();
         if (action === 'board') {
           const day = this.boardMode === 'horde' ? this.hordeBoardWeek : this.dailyDay;
@@ -2845,13 +3363,33 @@ export class Game {
         // Horde attempt replays the same level, win or lose — the ladder only
         // moves forward on a win (`recordHordeResult`), so a loss just gets
         // another go at the same rung.
-        if (action === 'again') {
-          if (this.bossRushStage !== null) this.beginBossRush();
-          else if (this.hordeLevel !== null) this.beginHordeRun(this.hordeLevel);
-          else if (this.isDailyRun) this.beginRun(dailySeed(), true);
-          else this.beginRun();
+        if ((action === 'again' || action === 'menu') && !this.interstitialPlaying) {
+          const leave = (): void => {
+            if (action === 'menu') {
+              this.state = 'menu';
+              return;
+            }
+            if (this.bossRushStage !== null) this.beginBossRush();
+            else if (this.hordeLevel !== null) this.beginHordeRun(this.hordeLevel);
+            else if (this.isDailyRun) this.beginRun(dailySeed(), true);
+            else if (this.challengeRun) this.beginChallenge(this.challengeRun);
+            else this.beginRun();
+          };
+          if (this.interstitialDue()) {
+            // On the way out of the results, never over them: the run is scored and
+            // banked, and the next thing waits for the ad to close.
+            this.interstitialPlaying = true;
+            this.analytics.design(['ad', 'interstitial', 'show']);
+            void this.ads.showInterstitial().finally(() => {
+              this.interstitialPlaying = false;
+              this.runsSinceInterstitial = 0;
+              this.lastInterstitialMs = performance.now();
+              leave();
+            });
+          } else {
+            leave();
+          }
         }
-        if (action === 'menu') this.state = 'menu';
         break;
       }
     }
@@ -2896,6 +3434,9 @@ export class Game {
           time: this.mapTime,
           biome: this.biome,
           depthOffset: this.biomeStartDepth,
+          omen: this.omen
+            ? { name: t(`omen.${this.omen.id}.name`), facts: this.omenFactsLine(this.omen), color: this.omen.color }
+            : undefined,
         });
         if (mapResult.picked >= 0 && reachable.some((node) => node.id === mapResult.picked)) {
           this.enterNode(mapResult.picked);
@@ -2916,6 +3457,18 @@ export class Game {
         const result = drawMarket(this.ui, this.input, this.marketOffers, this.monster.souls);
         if (result.bought >= 0) this.buyOffer(result.bought);
         else if (result.left) this.returnToMap();
+        break;
+      }
+
+      case 'event': {
+        if (!this.eventView) {
+          this.returnToMap();
+          break;
+        }
+        this.eventView.souls = this.monster.souls;
+        const action = drawEvent(this.ui, this.eventView);
+        if (action.kind === 'choose') this.chooseEvent(action.index);
+        if (action.kind === 'continue') this.leaveEvent();
         break;
       }
 
@@ -2942,11 +3495,13 @@ export class Game {
     // a way to skip the souls cost this same draft charges everywhere else.
     const atMarket = this.cardsReturnState === 'market';
     const result = drawCardSelect(this.ui, this.input, this.pendingCards, {
-      title: t('cardDraft.title', { n: this.monster.level - remaining + 1 }),
+      title: this.giftDrafts > 0 ? t(`${this.giftKind}.title`) : t('cardDraft.title', { n: this.monster.level - remaining + 1 }),
       subtitle:
-        remaining > 1
-          ? t('cardDraft.subtitleMulti', { n: remaining })
-          : t('cardDraft.subtitleSingle'),
+        this.giftDrafts > 0
+          ? t(`${this.giftKind}.subtitle`, { n: this.giftDrafts })
+          : remaining > 1
+            ? t('cardDraft.subtitleMulti', { n: remaining })
+            : t('cardDraft.subtitleSingle'),
       rerollCost,
       souls: this.monster.souls,
       canReroll: true,
@@ -3004,6 +3559,7 @@ export class Game {
     }
 
     this.monster.pendingLevels = Math.max(0, this.monster.pendingLevels - 1);
+    if (this.giftDrafts > 0) this.giftDrafts--;
     // Several levels can be banked at once; keep drafting until they are spent.
     if (this.monster.pendingLevels > 0 && this.offerCards()) return;
 
@@ -3134,6 +3690,110 @@ export class Game {
     this.soulsAtRunStart += bonus;
     this.doubleSouls = 'done';
     this.sound.secondWind();
+  }
+
+  /**
+   * The Dark Pact — a rewarded ad on the title screen that starts the hunt with
+   * `PACT_CARDS` free drafts. Offered once the player knows what a draft is worth,
+   * and never on a daily (identical for everyone) or over a run waiting to resume.
+   */
+  private pactAd: 'none' | 'watching' = 'none';
+  /** A friend's seed that came by link, offered on the title screen until taken. */
+  private pendingChallenge: Challenge | null = null;
+  /** The friend's run this one is played against, if any. */
+  private challengeRun: Challenge | null = null;
+  private seedEntryOpen = false;
+
+  /**
+   * Take up a friend's run: their seed from the very start — first land, plain rung,
+   * no checkpoint — so the lands and the map are the ones on their postcard.
+   */
+  private beginChallenge(challenge: Challenge): void {
+    this.beginRun(challenge.seed, false, true);
+    this.challengeRun = challenge;
+    this.analytics.design(['challenge', 'start', challenge.kills === null ? 'typed' : 'link']);
+  }
+
+  private enterSeed(): void {
+    if (this.seedEntryOpen) return;
+    this.seedEntryOpen = true;
+    void openSeedEntry().then((seed) => {
+      this.seedEntryOpen = false;
+      if (seed !== null && this.state === 'menu') this.beginChallenge({ seed, kills: null });
+    });
+  }
+  /** Free drafts still owed — by the pact or an event — titled as theirs, not as levels. */
+  private giftDrafts = 0;
+  private giftKind: 'pact' | 'event' = 'pact';
+
+  private pactOffer(): 'hidden' | 'offer' | 'watching' {
+    if (this.pactAd === 'watching') return 'watching';
+    if (this.cinema.active || this.resumableRun || this.meta.lifetime.runs < PACT_MIN_RUNS) return 'hidden';
+    return this.ads.isRewardedAdAvailable() ? 'offer' : 'hidden';
+  }
+
+  private watchPact(): void {
+    this.pactAd = 'watching';
+    this.analytics.ad('show', 'pact', this.ads.sdkName);
+    this.ads
+      .showRewardedAd()
+      .then((result) => {
+        this.reportAdResult(result, 'pact');
+        this.pactAd = 'none';
+        if (result !== 'completed' || this.state !== 'menu') return;
+        this.beginRun();
+        this.monster.pendingLevels += PACT_CARDS;
+        this.giftDrafts = PACT_CARDS;
+        this.giftKind = 'pact';
+        this.draftResumeState = this.state;
+        if (!this.offerCards()) this.draftResumeState = null;
+        this.showBanner(t('pact.sealed'), t('pact.sealedSub', { n: PACT_CARDS }), '#b78cff');
+      })
+      .catch(() => {
+        this.pactAd = 'none';
+      });
+  }
+
+  /** The run as a picture with its seed on it, to the share sheet. */
+  private shareRun(): void {
+    const tracker = this.tracker;
+    const canvas = renderPostcard({
+      body: this.monster.drawnBody,
+      kills: tracker.totalKills,
+      rooms: tracker.roomsCleared,
+      seconds: tracker.elapsed,
+      souls: Math.floor(this.soulsAtRunStart),
+      seedLine: this.isDailyRun
+        ? t('results.dailySeed', { seed: seedLabel(tracker.seed) })
+        : t('results.seed', { seed: seedLabel(tracker.seed) }),
+      verdict: tracker.outcome === 'victory' ? t('postcard.victory') : t('postcard.death'),
+      epithet: t(`epithet.${this.runEpithetId}`),
+    });
+    this.analytics.design(['share', 'postcard']);
+    // Where the web version lives, the text carries a link that opens this very run.
+    const base = import.meta.env.VITE_PUBLIC_URL;
+    const text = t('postcard.text', { kills: tracker.totalKills, seed: seedLabel(tracker.seed) });
+    void sharePostcard(canvas, base ? `${text}\n${challengeLink(base, tracker.seed, tracker.totalKills)}` : text);
+  }
+
+  private interstitialDue(): boolean {
+    if (this.cinema.active) return false;
+    return interstitialDue({
+      lifetimeRuns: this.meta.lifetime.runs,
+      runsSinceLast: this.runsSinceInterstitial,
+      secondsSinceLast: (performance.now() - this.lastInterstitialMs) / 1000,
+      watchedRewarded: this.doubleSouls === 'done',
+    });
+  }
+
+  /** The cult's tribute goes into the bank. */
+  private bankTribute(multiplier: number): void {
+    const amount = this.meta.takeTribute(multiplier);
+    this.tributeAd = 'none';
+    if (amount > 0) {
+      this.analytics.resource('source', 'souls', amount, 'tribute', multiplier > 1 ? 'cult_doubled' : 'cult');
+      this.sound.secondWind();
+    }
   }
 
   private reportAdResult(result: AdResult, placement: AdPlacement): void {

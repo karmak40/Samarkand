@@ -52,3 +52,16 @@ export function formatCountdown(seconds: number): string {
   if (hours > 0) return `${hours}h ${`${minutes}`.padStart(2, '0')}m`;
   return `${minutes}m`;
 }
+
+/**
+ * The other way: a seed someone typed or a link carried, back to a number. Forgiving
+ * about case, spaces and the "seed" word around it; null for anything that is not a
+ * seed this game could have shown.
+ */
+export function parseSeedLabel(text: string): number | null {
+  const cleaned = text.trim().toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (cleaned.length === 0 || cleaned.length > 7) return null;
+  const value = Number.parseInt(cleaned, 36);
+  if (!Number.isFinite(value) || value < 0 || value > 0xffffffff) return null;
+  return value >>> 0;
+}

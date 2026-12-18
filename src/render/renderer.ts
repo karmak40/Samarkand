@@ -543,6 +543,14 @@ export class Renderer {
       special.add(target);
     }
 
+    // Carnage: a messenger running for help is the one target that must never be lost.
+    for (const human of world.humans) {
+      if (!human.carryingAlarm || special.has(human)) continue;
+      special.add(human);
+      const point = project(human);
+      if (!point.onScreen) drawArrow(point, '#ff3b3b', 0.6 + 0.4 * pulse, 14, true);
+    }
+
     for (const human of world.humans) {
       if (!human.alive || special.has(human)) continue;
       const lastHit = attackers.get(human);
@@ -556,7 +564,8 @@ export class Renderer {
 
     let drawn = 0;
     for (const human of world.humans) {
-      if (!human.alive || special.has(human) || drawn >= 8) continue;
+      // A fleeing crowd would fill all eight markers with people who are no threat.
+      if (!human.alive || special.has(human) || drawn >= 8 || human.crowd || human.routed) continue;
 
       const point = project(human);
       if (point.onScreen) continue;

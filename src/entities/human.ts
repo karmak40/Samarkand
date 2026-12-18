@@ -1,3 +1,4 @@
+import { type BarkKind } from '../world/barks';
 import {
   ANCHORITE_ABILITIES,
   BELLRINGER_ABILITIES,
@@ -7,6 +8,7 @@ import {
   HUMAN_ARCHETYPES,
   INQUISITOR_ABILITIES,
   KHAGAN_ABILITIES,
+  POSSESSION_TUNING,
   MARTYR_ABILITIES,
   PYROMANCER_ABILITIES,
   RAGE_TUNING,
@@ -202,6 +204,7 @@ export class Human extends Combatant {
   /** The settlement has fallen: run, and in a moment be gone, without dying. */
   rout(world: World): void {
     if (!this.alive || this.routTimer !== null) return;
+    this.bark(world, 'rout');
     this.routTimer = CARNAGE.routSeconds + world.rng.range(0, 0.8);
     this.panic = 1;
     // Nothing left to fight here: the monster's swings go to whoever still is.
@@ -210,6 +213,61 @@ export class Human extends Combatant {
 
   get routed(): boolean {
     return this.routTimer !== null;
+  }
+
+  /**
+   * Carnage: a villager chosen to carry the alarm to the next settlement. Null for
+   * everyone else; a point on the arena's edge once they have started running.
+   */
+  private messengerTarget: { x: number; y: number } | null = null;
+  /** Set the moment a messenger reaches the edge — the game reads it, then the body is culled. */
+  escaped = false;
+  /** Picked to carry the alarm, whether or not they have set off yet. */
+  messenger = false;
+  /** Whether this one has said its piece as a messenger or a possessed soldier. */
+  private voiced = false;
+
+  /** Run for this point on the edge. Nothing but being caught stops them. */
+  sendAsMessenger(target: { x: number; y: number }): void {
+    this.messengerTarget = target;
+    this.alert();
+  }
+
+  get carryingAlarm(): boolean {
+    return this.messengerTarget !== null && this.alive;
+  }
+
+  /** A name drawn over the head — the Carnage nemesis. */
+  title: string | null = null;
+
+  /** Possession card: seconds left fighting for the monster; 0 when his own man. */
+  possessed = 0;
+  private possessedTarget: Human | null = null;
+  private possessedCooldown = 0;
+
+  /** Whether a hit can turn this one: a soldier on his feet, not a villager, boss or tower guard. */
+  get canBePossessed(): boolean {
+    const role = this.archetype.role;
+    return (
+      this.alive &&
+      this.possessed <= 0 &&
+      role !== 'civilian' &&
+      role !== 'boss' &&
+      this.archetype.speed > 0 &&
+      !this.mountedOn &&
+      this.title === null &&
+      this.messengerTarget === null &&
+      this.routTimer === null
+    );
+  }
+
+  possess(): void {
+    this.possessed = POSSESSION_TUNING.seconds;
+    this.voiced = false;
+    this.possessedTarget = null;
+    this.panic = 0;
+    // The monster's own blows pass him by while he is doing its work.
+    this.untargetable = true;
   }
 
   /**
@@ -350,7 +408,7 @@ export class Human extends Combatant {
     world.humansInRadiusInto(this.x, this.y, 190, witnesses);
     for (const other of witnesses) {
       if (other === this || !other.alive) continue;
-      other.witnessDeath(1 - other.archetype.courage);
+      other.witnessDeath(1 - other.archetype.courage, world);
     }
     world.releaseHumanBuffer(witnesses);
 
@@ -361,9 +419,22 @@ export class Human extends Combatant {
     // Damage dealt to humans is recorded centrally in World.onDamageDealt.
   }
 
-  witnessDeath(amount: number): void {
+  witnessDeath(amount: number, world?: World): void {
     this.alerted = true;
+    const before = this.panic;
     this.panic = clamp(this.panic + amount * 0.35, 0, 1);
+    // The kill that breaks their nerve is the one they scream about.
+    if (world && before <= 0.75 && this.panic > 0.75) this.bark(world, 'witness');
+  }
+
+  /**
+   * A line over this one's head, if the moment is free (see `world/barks.ts`).
+   * Lords have their own voice, and a crowd shouts only when it breaks.
+   */
+  private bark(world: World, kind: BarkKind): boolean {
+    if (this.archetype.role === 'boss') return false;
+    if (this.crowd && kind !== 'rout' && kind !== 'witness') return false;
+    return world.barks.say(this, kind, world.texts, world.monster, world.camera.visibleRect(-24));
   }
 
   /** Called by the world when the monster roars, or a building is breached. */
@@ -377,6 +448,32 @@ export class Human extends Combatant {
     const dotMultiplier = this.speed > 60 ? 1.6 : 1;
     this.updateCommon(dt, world, dotMultiplier);
     if (!this.alive) return;
+
+    if (this.messengerTarget !== null) {
+      const target = this.messengerTarget;
+      if (!this.voiced) this.voiced = this.bark(world, 'messenger');
+      // Frozen or stunned, the news waits: that is the counterplay a slow monster has.
+      if (this.statuses.isIncapacitated()) {
+        this.decelerate(dt);
+        this.integrate(dt, world);
+        return;
+      }
+      if (Math.hypot(target.x - this.x, target.y - this.y) < 26) {
+        // Gone with the news: not a death, so no kill and no soul.
+        this.escaped = true;
+        this.alive = false;
+        return;
+      }
+      this.state = 'flee';
+      this.moveToward(Math.atan2(target.y - this.y, target.x - this.x), dt, CARNAGE.messengerSpeedScale);
+      this.integrate(dt, world);
+      return;
+    }
+
+    if (this.possessed > 0) {
+      this.updatePossessed(dt, world);
+      return;
+    }
 
     if (this.routTimer !== null) {
       this.routTimer -= dt;
@@ -392,6 +489,7 @@ export class Human extends Combatant {
       const steerY = Math.sin(away) + repel.y * FLEE_WALL_AVOID_STRENGTH;
       this.state = 'flee';
       this.moveToward(Math.atan2(steerY, steerX), dt, CARNAGE.routSpeedScale);
+      this.integrate(dt, world);
       return;
     }
 
@@ -411,6 +509,7 @@ export class Human extends Combatant {
       if (this.timeSinceAttack > patience) {
         this.timeSinceAttack = 0;
         this.charging = 4;
+        this.bark(world, 'charge');
       }
     }
     if (this.charging > 0) this.charging -= dt;
@@ -422,7 +521,10 @@ export class Human extends Combatant {
       const sightRange = 380;
       if (distance < sightRange && world.hasLineOfSight(this.x, this.y, monster.x, monster.y)) {
         this.alertDelay -= dt;
-        if (this.alertDelay <= 0) this.alerted = true;
+        if (this.alertDelay <= 0) {
+          this.alerted = true;
+          this.bark(world, this.archetype.role === 'civilian' ? 'spot' : 'arms');
+        }
       }
     }
 
@@ -1461,7 +1563,7 @@ export class Human extends Combatant {
       angle += (Math.PI / 2) * this.avoidDir;
     }
 
-    const crowdScale = this.crowd && this.routTimer === null ? CARNAGE.crowdSpeedScale : 1;
+    const crowdScale = this.crowd && this.routTimer === null && this.messengerTarget === null ? CARNAGE.crowdSpeedScale : 1;
     const target = baseSpeed * speedScale * crowdScale * this.statuses.moveMultiplier();
     const accel = 900;
     this.vx = damp(this.vx, Math.cos(angle) * target, accel / Math.max(60, target), dt);
@@ -2228,8 +2330,106 @@ export class Human extends Combatant {
     ctx.fill();
   }
 
+  /**
+   * Possessed: hunt the nearest of his own and cut him down with his own weapon,
+   * until whatever is wearing him lets go — then he falls, and the kill is the
+   * monster's.
+   */
+  private updatePossessed(dt: number, world: World): void {
+    if (!this.voiced) this.voiced = this.bark(world, 'possessed');
+    this.possessed -= dt;
+    if (this.possessed <= 0) {
+      this.possessed = 0;
+      this.untargetable = false;
+      world.particles.emit({
+        count: 14,
+        x: this.x,
+        y: this.y - 6,
+        color: '#b78cff',
+        shape: 'smoke',
+        speed: [20, 90],
+        size: [4, 9],
+        life: [0.4, 0.9],
+        gravity: -60,
+      });
+      this.takeDamage(
+        {
+          packets: [{ type: 'true', amount: this.hp + 1 }],
+          sourceLabel: t('effect.possessed'),
+          kind: 'execute',
+          dodgeable: false,
+        },
+        world,
+        world.monster,
+      );
+      return;
+    }
+    if (this.statuses.isIncapacitated()) {
+      this.decelerate(dt);
+      this.integrate(dt, world);
+      return;
+    }
+    if (this.possessedCooldown > 0) this.possessedCooldown -= dt;
+    const current = this.possessedTarget;
+    if (!current || !current.alive || current.untargetable) {
+      this.possessedTarget = world.nearestHuman(this.x, this.y, POSSESSION_TUNING.seekRange, false, this);
+    }
+    const target = this.possessedTarget;
+    if (!target) {
+      this.decelerate(dt);
+      this.integrate(dt, world);
+      return;
+    }
+    const dx = target.x - this.x;
+    const dy = target.y - this.y;
+    const reach = this.radius + target.radius + 6;
+    this.facing = Math.atan2(dy, dx);
+    if (Math.hypot(dx, dy) > reach) {
+      this.state = 'approach';
+      this.moveToward(this.facing, dt, POSSESSION_TUNING.speedMult);
+    } else {
+      this.decelerate(dt);
+      if (this.possessedCooldown <= 0) {
+        this.possessedCooldown = POSSESSION_TUNING.attackCooldown;
+        let amount = 0;
+        for (const packet of this.archetype.damage) amount += packet.amount;
+        target.takeDamage(
+          {
+            packets: [{ type: 'physical', amount: amount * this.damageScale * POSSESSION_TUNING.damageMult }],
+            sourceLabel: t('effect.possessed'),
+            kind: 'attack',
+            knockback: 90,
+            dirX: dx,
+            dirY: dy,
+            dodgeable: false,
+          },
+          world,
+          world.monster,
+        );
+        target.witnessDeath(1);
+      }
+    }
+    this.integrate(dt, world);
+  }
+
   private drawOverlays(ctx: CanvasRenderingContext2D, world: World): void {
     const a = this.archetype;
+    if (this.possessed > 0) {
+      // A violet halo and a flicker: readable at a glance as "his, not theirs".
+      const pulse = 0.6 + Math.sin(world.time * 10 + this.side) * 0.25;
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      ctx.strokeStyle = '#b78cff';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.radius + 6, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#d9c4ff';
+      ctx.fillRect(this.x + Math.cos(this.facing) * 4 - 3, this.y - this.radius - 1, 2, 2);
+      ctx.fillRect(this.x + Math.cos(this.facing) * 4 + 1, this.y - this.radius - 1, 2, 2);
+      ctx.restore();
+    }
     const isBoss = a.role === 'boss';
     const mounted = this.mountedOn?.alive === true;
     // Matches the same tower-centring `draw()` applies, so overlays track the
@@ -2268,8 +2468,26 @@ export class Human extends Combatant {
       ctx.restore();
     }
 
-    // Panic marker so the player can read who is about to break and run.
-    if (this.panic > 0.5 && !isBoss) {
+    // A messenger on the run: a red pennant that pulses, the one thing on screen that
+    // says "this one, now".
+    if (this.messengerTarget !== null) {
+      const pulse = 0.6 + 0.4 * Math.sin(this.age * 10);
+      ctx.save();
+      ctx.translate(mountX, mountY - this.radius * 3.2);
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = '#ff3b3b';
+      ctx.beginPath();
+      ctx.moveTo(0, -12);
+      ctx.lineTo(13, -7);
+      ctx.lineTo(0, -2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#e8e2d4';
+      ctx.fillRect(-1, -13, 2, 15);
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    } else if (this.panic > 0.5 && !isBoss) {
+      // Panic marker so the player can read who is about to break and run.
       ctx.save();
       ctx.translate(mountX, mountY - this.radius * 2.9);
       ctx.globalAlpha = clamp((this.panic - 0.5) * 2, 0, 1);
@@ -2278,6 +2496,19 @@ export class Human extends Combatant {
       ctx.textAlign = 'center';
       ctx.fillText('!', 0, 0);
       ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+
+    if (this.title) {
+      ctx.save();
+      ctx.translate(mountX, mountY - this.radius * 4.4);
+      ctx.font = 'bold 12px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+      ctx.strokeText(this.title, 0, 0);
+      ctx.fillStyle = '#ffcf5a';
+      ctx.fillText(this.title, 0, 0);
       ctx.restore();
     }
 

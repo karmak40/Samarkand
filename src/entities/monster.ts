@@ -9,6 +9,7 @@ import {
   MONSTER_FRENZY_TUNING,
   MONSTER_FROST_NOVA,
   MONSTER_ON_HIT_STATUS_TUNING,
+  POSSESSION_TUNING,
   MONSTER_ORBITAL_TUNING,
   MONSTER_RAGE_AT_LOW_HP,
   MONSTER_REVIVE_TUNING,
@@ -43,7 +44,7 @@ import { DEFAULT_SPECIES_ID, resolveSpecies, speciesBody, type Species } from '.
 import { StatSheet } from '../progression/stats';
 import { SynergyTracker, synergyName, type SynergyDef } from '../progression/synergy';
 import { drawMonster } from '../render/monster-render';
-import { growthAt } from '../world/carnage';
+import { CARNAGE, growthAt } from '../world/carnage';
 import type { World } from '../world/world';
 import { Combatant, type DeathContext } from './entity';
 import type { Human } from './human';
@@ -95,6 +96,11 @@ export class Monster extends Combatant {
    * Rebuilt only when a boon starts or ends — the renderer reads it every frame.
    */
   private form: MonsterBody = createBaseBody();
+
+  /** The body as drawn right now — skin, boons and growth included. For portraits. */
+  get drawnBody(): MonsterBody {
+    return this.form;
+  }
 
   private readonly boons: ActiveBoon[] = [];
   /** Relics picked up this run, counting refreshes — the tutorial watches it. */
@@ -376,6 +382,15 @@ export class Monster extends Combatant {
    */
   private growsWithLevel = false;
 
+  /** Carnage foretaste: the first room of a first run, played in a borrowed, huge body. */
+  private foretaste = false;
+
+  setForetaste(on: boolean): void {
+    if (on === this.foretaste) return;
+    this.foretaste = on;
+    this.refreshForm();
+  }
+
   setGrowsWithLevel(on: boolean): void {
     if (on === this.growsWithLevel) return;
     this.growsWithLevel = on;
@@ -397,6 +412,10 @@ export class Monster extends Combatant {
     if (this.frenzyTimer > 0) form.glowStrength += 0.35;
 
     if (this.growsWithLevel) form.bulk *= growthAt(this.level);
+    if (this.foretaste) {
+      form.bulk *= CARNAGE.foretasteBulk;
+      form.glowStrength += 0.6;
+    }
 
     this.form = form;
     this.radius = form.coreRadius * form.bulk;
@@ -709,6 +728,28 @@ export class Monster extends Combatant {
     return boosted ? Math.min(base * cfg.executeThresholdMult, cfg.executeThresholdCap) : base;
   }
 
+  /** Possession card: a soldier hit may turn on his own for a few seconds. */
+  private tryPossess(human: Human, world: World, stacks: number): void {
+    if (!human.canBePossessed) return;
+    if (world.rng.next() >= POSSESSION_TUNING.chancePerStack * stacks) return;
+    let active = 0;
+    for (const other of world.humans) if (other.possessed > 0) active++;
+    if (active >= POSSESSION_TUNING.maxAlive) return;
+    human.possess();
+    world.texts.add(human.x, human.y - 26, t('text.possessed'), '#c9a8ff', 15, 1);
+    world.particles.emit({
+      count: 12,
+      x: human.x,
+      y: human.y,
+      color: '#b78cff',
+      shape: 'ember',
+      speed: [40, 140],
+      size: [2, 4],
+      life: [0.3, 0.7],
+      additive: true,
+    });
+  }
+
   private rollCrit(world: World): boolean {
     return world.rng.next() < this.stats.get('critChance');
   }
@@ -756,6 +797,7 @@ export class Monster extends Combatant {
     const homing = this.stats.has('homing')
       ? MONSTER_SHOT_TUNING.homingTurnRatePerStack * this.stats.count('homing')
       : 0;
+    const possess = this.stats.count('possess');
     const executeThreshold = this.stats.has('executeWeak') ? this.stats.get('executeThreshold') : 0;
     const burning = this.stats.has('burningGround');
     const chain = this.stats.has('chainLightning');
@@ -793,6 +835,7 @@ export class Monster extends Combatant {
         owner: this,
         damagesBuildings: this.stats.has('razeBuildings'),
         onHit: (hitTarget, w) => {
+          if (possess > 0 && hitTarget.faction === 'human') this.tryPossess(hitTarget as Human, w, possess);
           if (executeThreshold > 0 && hitTarget.faction === 'human') {
             const human = hitTarget as Human;
             if (human.healthFraction <= this.executeThresholdFor(human, executeThreshold) && human.archetype.role !== 'boss') {

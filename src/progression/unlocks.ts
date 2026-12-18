@@ -69,6 +69,9 @@ const DEFAULT_CARDS = new Set([
   'killer-focus',
   'flesh-burst',
   'second-wind',
+  // The Carnage experiment's build path: free, so every run can find it.
+  'contagion',
+  'possession',
 ]);
 
 const DEFAULT_MUTATIONS = new Set([

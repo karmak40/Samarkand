@@ -308,7 +308,18 @@ export function drawSettings(
   y += 16;
 
   // --- experiment ---------------------------------------------------------------
-  y = section(ui, x, y + 6, panelW, t('settings.section.experiment'));
+  y = section(ui, x, y + 6, panelW, t('settings.section.hunt'));
+  y = choiceRow<boolean>(ui, x, y, panelW, {
+    label: t('settings.shortHunt'),
+    hint: t('settings.shortHunt.hint'),
+    options: [true, false],
+    current: settings.shortHunt,
+    labelOf: (value) => t(value ? 'common.on' : 'common.off'),
+    onPick: (value) => {
+      settings.shortHunt = value;
+      commit();
+    },
+  });
   y = choiceRow<boolean>(ui, x, y, panelW, {
     label: t('settings.carnage'),
     hint: t('settings.carnage.hint'),
@@ -317,6 +328,7 @@ export function drawSettings(
     labelOf: (value) => t(value ? 'common.on' : 'common.off'),
     onPick: (value) => {
       settings.carnage = value;
+      settings.carnageChosen = true;
       commit();
     },
   });

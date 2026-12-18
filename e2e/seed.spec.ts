@@ -26,6 +26,7 @@ interface Harness {
     buildings: Array<{ x: number; y: number; hiddenOccupants: number; seed: number }>;
   };
   meta: {
+    settings: { carnage: boolean };
     selectedStartBiome: number;
     unlocked: Set<string>;
     checkpointDepth: number;
@@ -54,6 +55,9 @@ test.beforeEach(async ({ page }: { page: Page }) => {
 test('a room is the same however the fight before it went', async ({ page }) => {
   const rooms = await page.evaluate(() => {
     const game = (window as unknown as { samarkand: Harness }).samarkand;
+    // Classic rooms. Under Carnage a messenger who got away does change the next
+    // room — more defenders, on purpose — so the invariant is the classic one.
+    game.meta.settings.carnage = false;
     const secondRoom = (seed: number, framesInFirst: number): string => {
       game.debugBeginRun(seed);
       game.debugLoadRoom(0);

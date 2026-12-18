@@ -59,7 +59,60 @@ export const CARNAGE = {
   growthMax: 0.4,
   /** The narrowest strip of world a phone shows, down from the normal 460. */
   minViewWidth: 360,
+
+  // ---- messengers ------------------------------------------------------------
+  /** A messenger outruns the crowd and a plain peasant both: catching one is a chase. */
+  messengerSpeedScale: 1.05,
+  /** Souls a caught messenger is worth. */
+  messengerBounty: 6,
+  /** Extra defenders the next settlement fields for each messenger that got through. */
+  warnedDefenders: 2,
+  /** Messengers set off at the first kill, or this long after the room opens anyway. */
+  alarmFallbackSeconds: 7,
+
+  // ---- nemesis ---------------------------------------------------------------
+  /** The room of the run (counted from the biome's first) the hunter waits in. */
+  nemesisDepths: [2, 3, 4] as const,
+  /** Health multiplier at rank 1, and per rank after it. */
+  nemesisHpBase: 1.6,
+  nemesisHpPerRank: 0.6,
+  nemesisDamagePerRank: 0.25,
+  nemesisMaxRank: 8,
+  /** Souls dropped by a fallen hunter: base plus per rank. */
+  nemesisBountyBase: 25,
+  nemesisBountyPerRank: 15,
+
+  // ---- foretaste -------------------------------------------------------------
+  /** First room of a new profile's first run: what the monster becomes, lent for a room. */
+  foretasteDamageMult: 4,
+  foretasteMaxHp: 400,
+  foretasteMoveSpeed: 0.35,
+  foretasteBulk: 1.7,
 } as const;
+
+/** How many villagers a room at this depth sends running for help. */
+export function messengersFor(index: number): number {
+  return Math.min(3, 1 + Math.floor(index / 8));
+}
+
+/**
+ * Where a messenger runs: the nearest point of the walkable edge, a little inside it
+ * so the spot can actually be reached.
+ */
+export function escapeTarget(from: Vec2, bounds: Rect, inset: number): Vec2 {
+  const pad = inset + 24;
+  const left = from.x - (bounds.x + pad);
+  const right = bounds.x + bounds.w - pad - from.x;
+  const top = from.y - (bounds.y + pad);
+  const bottom = bounds.y + bounds.h - pad - from.y;
+  const nearest = Math.min(left, right, top, bottom);
+  const cx = clamp(from.x, bounds.x + pad, bounds.x + bounds.w - pad);
+  const cy = clamp(from.y, bounds.y + pad, bounds.y + bounds.h - pad);
+  if (nearest === left) return { x: bounds.x + pad, y: cy };
+  if (nearest === right) return { x: bounds.x + bounds.w - pad, y: cy };
+  if (nearest === top) return { x: cx, y: bounds.y + pad };
+  return { x: cx, y: bounds.y + bounds.h - pad };
+}
 
 /** How many villagers a room at this depth gets. */
 export function crowdSize(index: number): number {

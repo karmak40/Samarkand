@@ -94,6 +94,8 @@ export type BehaviorFlag =
   | 'terrorAura'
   | 'secondWind'
   | 'glassCannon'
+  | 'raiseThrall'
+  | 'possess'
   // Granted only by synergies (see `progression/synergy.ts`), never by a card.
   | 'synFuneralPyre'
   | 'synSmolderingPlague'

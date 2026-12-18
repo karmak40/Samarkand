@@ -1510,6 +1510,26 @@ export const SKILL_CARDS: readonly SkillCard[] = [
     behaviors: ['devourCorpses'],
   },
   {
+    id: 'contagion',
+    get name() { return t('skill.contagion.name'); },
+    rarity: 'rare',
+    enabled: true,
+    get description() { return t('skill.contagion.description'); },
+    tags: ['unholy'],
+    maxStacks: 2,
+    behaviors: ['raiseThrall'],
+  },
+  {
+    id: 'possession',
+    get name() { return t('skill.possession.name'); },
+    rarity: 'rare',
+    enabled: true,
+    get description() { return t('skill.possession.description'); },
+    tags: ['unholy'],
+    maxStacks: 2,
+    behaviors: ['possess'],
+  },
+  {
     id: 'dread-roar',
     get name() { return t('skill.dread-roar.name'); },
     rarity: 'rare',
@@ -2430,6 +2450,67 @@ export const STATUS_DEFS: Record<StatusId, StatusDef> = {
 export const BIOME_ROOM_COUNT = 12;
 
 /**
+ * The `raiseThrall` behavior (Contagion card): the dead get up and fight for you.
+ * See `entities/thrall.ts`.
+ */
+/**
+ * The Possession card (`possess`): a hit can turn a soldier on his own side for a
+ * few seconds, after which whatever was inside him leaves and he drops dead.
+ */
+export const POSSESSION_TUNING = {
+  /** Chance per hit, per stack of the card. Bosses and villagers are immune. */
+  chancePerStack: 0.07,
+  /** Most possessed at once. */
+  maxAlive: 4,
+  seconds: 6,
+  /** His own blows, scaled: he hits his friends harder than he ever hit you. */
+  damageMult: 1.6,
+  attackCooldown: 0.7,
+  speedMult: 1.25,
+  seekRange: 480,
+} as const;
+
+/**
+ * What a building gives besides its souls, so which one to break first is a choice:
+ * the granary when you are hurt, the chapel when you want fury, a tower to break the
+ * garrison's nerve. Each kind with spoils wears a small mark of its colour while it
+ * stands, and names its spoils when it falls.
+ */
+export interface BuildingSpoils {
+  /** Healing orbs, and how much each heals. */
+  blood?: { count: number; value: number };
+  /** Frenzy embers, and the frenzy power of each. */
+  embers?: { count: number; power: number };
+  /** Panic dealt to every human within `range`. */
+  terror?: { amount: number; range: number };
+  color: string;
+}
+
+export const BUILDING_SPOILS: Partial<Record<BuildingKind, BuildingSpoils>> = {
+  granary: { blood: { count: 4, value: 9 }, color: '#e0464e' },
+  longhouse: { blood: { count: 2, value: 8 }, color: '#e0464e' },
+  chapel: { embers: { count: 3, power: 0.4 }, color: '#ffb347' },
+  watchtower: { terror: { amount: 0.7, range: 520 }, color: '#c9a8ff' },
+  stronghold: { terror: { amount: 1, range: 640 }, embers: { count: 2, power: 0.35 }, color: '#c9a8ff' },
+  bell_tower: { terror: { amount: 0.4, range: 420 }, color: '#c9a8ff' },
+};
+
+export const THRALL_TUNING = {
+  /** Chance a kill raises a thrall, per stack of the card. */
+  chancePerStack: 0.3,
+  /** Most thralls standing at once — past this a kill raises nothing. */
+  maxAlive: 24,
+  /** Seconds a thrall lasts. */
+  lifetime: 8,
+  /** Its bite, as a fraction of the monster's damage stat. */
+  damageFraction: 0.45,
+  attackCooldown: 0.55,
+  speed: 200,
+  radius: 8,
+  seekRange: 520,
+};
+
+/**
  * The least a run must bank before "watch an ad for ×2 souls" is offered.
  *
  * An early run pays about 30 souls. A button reading "+3" costs the player thirty
@@ -2456,6 +2537,7 @@ export const NODE_KIND_WEIGHTS: Record<Exclude<NodeKind, 'boss'>, { weight: numb
   elite: { weight: 34, minDepth: 3 },
   market: { weight: 30, minDepth: 2 },
   cursed: { weight: 26, minDepth: 2 },
+  event: { weight: 30, minDepth: 2 },
 };
 
 /** `elite`'s weight multiplier is `base + depth / totalDepths` — this is `base`. */

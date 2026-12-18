@@ -21,6 +21,7 @@ const NODE_STYLE: Record<NodeKind, NodeStyle> = {
   elite: { color: '#d8a13a', glow: '#ffe28a', radius: 19 },
   market: { color: '#5ea8d8', glow: '#a8dcff', radius: 15 },
   cursed: { color: '#a774e0', glow: '#dcbcff', radius: 15 },
+  event: { color: '#c9a86a', glow: '#f2dfae', radius: 15 },
   boss: { color: '#e0483f', glow: '#ff8a7a', radius: 24 },
 };
 
@@ -102,6 +103,8 @@ export function drawRunMap(
      * readout counts against the whole biome, not just what is left of it.
      */
     depthOffset?: number;
+    /** The sign over this land, which takes the subtitle's place. */
+    omen?: { name: string; facts: string; color: string };
   },
 ): RunMapResult {
   const margin = 70;
@@ -185,14 +188,25 @@ export function drawRunMap(
     letterSpacing: 10,
     maxWidth: bannerW - 32,
   });
-  ui.fittedText(mapSubtitle, ui.width / 2, 88, {
-    size: 14,
-    color: PALETTE.muted,
-    align: 'center',
-    baseline: 'middle',
-    italic: true,
-    maxWidth: bannerW - 32,
-  });
+  if (context.omen) {
+    ui.fittedText(`${context.omen.name}: ${context.omen.facts}`, ui.width / 2, 88, {
+      size: 14,
+      color: context.omen.color,
+      align: 'center',
+      baseline: 'middle',
+      italic: true,
+      maxWidth: bannerW - 32,
+    });
+  } else {
+    ui.fittedText(mapSubtitle, ui.width / 2, 88, {
+      size: 14,
+      color: PALETTE.muted,
+      align: 'center',
+      baseline: 'middle',
+      italic: true,
+      maxWidth: bannerW - 32,
+    });
+  }
 
   const reachableIds = new Set(context.reachable.map((n) => n.id));
   const ctx = ui.ctx;
@@ -489,6 +503,24 @@ function drawSettlement(
       ctx.fill();
       ctx.restore();
       break;
+
+    case 'event': {
+      // A campfire: someone is waiting on the road.
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.7, r * 1.05);
+      ctx.lineTo(r * 0.7, r * 0.55);
+      ctx.moveTo(r * 0.7, r * 1.05);
+      ctx.lineTo(-r * 0.7, r * 0.55);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.05);
+      ctx.quadraticCurveTo(r * 0.75, -r * 0.1, r * 0.35, r * 0.6);
+      ctx.lineTo(-r * 0.35, r * 0.6);
+      ctx.quadraticCurveTo(-r * 0.75, -r * 0.1, 0, -r * 1.05);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
 
     case 'boss':
       // A small keep: two flanking towers, a wall, and a taller one behind it.

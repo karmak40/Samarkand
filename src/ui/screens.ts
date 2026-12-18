@@ -15,7 +15,11 @@ import {
 import { ascensionRungName } from '../progression/ascension';
 import { BESTIARY_IDS, isEnemyKnown } from '../progression/bestiary';
 import { type Curse, getCurse } from '../progression/curses';
-import { dailySeed, formatCountdown, secondsUntilNextDaily, seedLabel } from '../progression/daily';
+import { dailyKey, dailySeed, formatCountdown, secondsUntilNextDaily, seedLabel } from '../progression/daily';
+import { streakReward } from '../progression/streak';
+import { challengeVerdict } from '../progression/challenge';
+import { ASHES, totalBurned, towersFallen } from '../progression/ashes';
+import { drawAshMap } from './ashmap';
 import { type Mutation } from '../progression/evolution';
 import { type UnlockGoal } from '../progression/goal';
 import { type MetaProgress } from '../progression/meta';
@@ -680,7 +684,7 @@ export function drawMutationSelect(
 
 // ---------------------------------------------------------------------------
 
-export type ResultsAction = 'none' | 'again' | 'menu' | 'double' | 'submit' | 'board';
+export type ResultsAction = 'none' | 'again' | 'menu' | 'double' | 'submit' | 'board' | 'share';
 
 /** A daily run's place on the board: not offered, offered, on its way, in, or failed. */
 export interface BoardSubmitState {
@@ -733,6 +737,12 @@ export function drawResults(
     doubleSouls?: DoubleSoulsState;
     /** Daily quests this run completed. */
     quests?: readonly QuestDef[];
+    /** The name this run earned. */
+    epithet?: string;
+    /** A friend's run this one was played against: their kills and yours. */
+    challenge?: { theirs: number; yours: number };
+    /** Nights in a row, when this run was the day's first: the count and what it paid. */
+    streak?: { count: number; reward: number };
     /** The daily board offer, for a daily run. */
     board?: BoardSubmitState;
     /** What the souls on hand are saving up for — the reason for one more run. */
@@ -747,6 +757,9 @@ export function drawResults(
   const rewards: RunReward[] = [
     ...context.earned.map((def) => ({ name: achievementName(def), reward: def.reward })),
     ...(context.quests ?? []).map((q) => ({ name: t('quests.done', { name: t(`quest.${q.measure}`, { n: q.target }) }), reward: q.reward })),
+    ...(context.streak && context.streak.reward > 0
+      ? [{ name: t('streak.reward', { n: context.streak.count }), reward: context.streak.reward }]
+      : []),
   ];
 
   const victory = tracker.outcome === 'victory';
@@ -849,18 +862,37 @@ export function drawResults(
     ) {
       boardAction = b.phase === 'sent' ? 'board' : 'submit';
     }
-  } else {
+  } else if (context.challenge) {
+    // Against a friend's postcard: the score that matters is theirs.
+    const verdict = challengeVerdict(context.challenge.theirs, context.challenge.yours);
     ui.fittedText(
-      context.daily
-        ? t('results.dailySeed', { seed: seedLabel(tracker.seed) })
-        : tracker.ascension > 0
-          ? t('results.seedAscension', { seed: seedLabel(tracker.seed), level: tracker.ascension })
-          : t('results.seed', { seed: seedLabel(tracker.seed) }),
+      t(`challenge.result.${verdict}`, { theirs: context.challenge.theirs, yours: context.challenge.yours }),
+      ui.width / 2,
+      108,
+      {
+        size: 13,
+        color: verdict === 'won' ? '#8fd6a8' : verdict === 'tied' ? PALETTE.gold : '#e0464e',
+        align: 'center',
+        baseline: 'middle',
+        bold: true,
+        maxWidth: ui.width - 48,
+      },
+    );
+  } else {
+    const seedText = context.daily
+      ? t('results.dailySeed', { seed: seedLabel(tracker.seed) })
+      : tracker.ascension > 0
+        ? t('results.seedAscension', { seed: seedLabel(tracker.seed), level: tracker.ascension })
+        : t('results.seed', { seed: seedLabel(tracker.seed) });
+    // The name the run earned leads the line: it is the one thing on this screen
+    // that says what kind of monster this was, not how much of one.
+    ui.fittedText(
+      context.epithet ? `${t('results.epithet', { name: context.epithet })} · ${seedText}` : seedText,
       ui.width / 2,
       108,
       {
         size: 12,
-        color: context.daily ? '#8fd6a8' : PALETTE.dim,
+        color: context.epithet ? PALETTE.gold : context.daily ? '#8fd6a8' : PALETTE.dim,
         align: 'center',
         baseline: 'middle',
         letterSpacing: 1,
@@ -921,6 +953,11 @@ export function drawResults(
 
   if (ui.button(rect(ui.width / 2 - 210, buttonY, 200, 46), t('results.again'), { accent: PALETTE.gold })) {
     action = 'again';
+  }
+  // Small and out of the way, above the verdict: the run is the point of this screen,
+  // sending it to someone is an afterthought for whoever wants it.
+  if (ui.button(rect(ui.width - 118, 6, 108, 28), t('results.share'), { accent: PALETTE.muted, size: 12 })) {
+    action = 'share';
   }
   if (ui.button(rect(ui.width / 2 + 10, buttonY, 200, 46), t('results.toLair'), { accent: '#9fd7ff' })) {
     action = 'menu';
@@ -1430,7 +1467,10 @@ export type MenuAction =
   | 'board'
   | 'settings'
   | 'back'
-  | 'reset';
+  | 'reset'
+  | 'pact'
+  | 'challenge'
+  | 'seed';
 
 /** Title screen and soul shop. */
 export function drawMainMenu(
@@ -1439,6 +1479,10 @@ export function drawMainMenu(
   time: number,
   touchActive: boolean,
   resumable: { biome: 1 | 2 | 3; room: number } | null = null,
+  /** The Dark Pact offer (a rewarded ad for a head start): hidden, on offer, or playing. */
+  pact: 'hidden' | 'offer' | 'watching' = 'hidden',
+  /** A friend's seed that arrived by link, waiting to be taken up. */
+  challenge: { seed: string; kills: number | null } | null = null,
 ): MenuAction {
   const ctx = ui.ctx;
 
@@ -1447,6 +1491,13 @@ export function drawMainMenu(
   // would frame itself in two black bars.
   ctx.fillStyle = '#07070a';
   ctx.fillRect(ui.bleed.x, ui.bleed.y, ui.bleed.w, ui.bleed.h);
+  // The ash map behind the title — the name of the game written over the city at its
+  // heart — once there is anything burned to show on it. Up here, not behind the
+  // buttons, where a phone would hide all of it.
+  if (meta.lifetime.runs > 0) {
+    const mapR = Math.min(ui.width * 0.46, ui.height * 0.17);
+    drawAshMap(ui, meta.ashes, meta.lifetime.victories, meta.deepestBiomeReached, time, ui.width / 2, ui.height * 0.2, mapR);
+  }
   drawMenuAtmosphere(ui, time);
 
   ui.fittedText('SAMARKAND', ui.width / 2, ui.height * 0.2, {
@@ -1466,6 +1517,28 @@ export function drawMainMenu(
     letterSpacing: 1,
     maxWidth: ui.width - 48,
   });
+  // Nights in a row, and what tonight's first hunt pays for keeping it.
+  const nights = meta.streakToday();
+  if (meta.lifetime.runs > 0) {
+    const huntedToday = meta.streak.day === dailyKey();
+    const line = huntedToday
+      ? t('streak.menuDone', { n: nights })
+      : t('streak.menuOpen', { n: nights + 1, souls: streakReward(nights + 1) });
+    ui.fittedText(line, ui.width / 2, ui.height * 0.2 + 72, {
+      size: 13,
+      color: huntedToday ? PALETTE.dim : PALETTE.gold,
+      align: 'center',
+      baseline: 'middle',
+      maxWidth: ui.width - 48,
+    });
+    // What the map behind the title says, in words.
+    ui.fittedText(
+      t('ashes.line', { n: totalBurned(meta.ashes), towers: towersFallen(meta.lifetime.victories), total: ASHES.towers }),
+      ui.width / 2,
+      ui.height * 0.2 + 92,
+      { size: 11, color: '#c98a5a', align: 'center', baseline: 'middle', italic: true, maxWidth: ui.width - 48 },
+    );
+  }
 
   let action: MenuAction = 'none';
 
@@ -1508,6 +1581,34 @@ export function drawMainMenu(
     action = 'start';
   }
   by += 60;
+
+  // A friend's run, come by link: right under the hunt, since it is why this player
+  // opened the game at all.
+  // One offer under the hunt at a time — a phone has room for exactly one — and the
+  // friend's challenge, when there is one, is the more important.
+  if (!resumable && challenge) {
+    const label =
+      challenge.kills !== null
+        ? t('challenge.acceptKills', { seed: challenge.seed, n: challenge.kills })
+        : t('challenge.accept', { seed: challenge.seed });
+    if (ui.button(rect(bx + 10, by - 4, buttonW - 20, 32), label, { accent: PALETTE.gold, size: 12 })) {
+      action = 'challenge';
+    }
+    by += 36;
+  } else if (!resumable && pact !== 'hidden') {
+    // The Dark Pact: the same hunt, begun with gifts, for one rewarded ad. Under the
+    // hunt button and smaller than it — an offer, never the way in.
+    if (
+      ui.button(rect(bx + 20, by - 4, buttonW - 40, 32), pact === 'watching' ? t('pact.watching') : t('pact.offer'), {
+        accent: '#b78cff',
+        size: 12,
+        disabled: pact === 'watching',
+      })
+    ) {
+      action = 'pact';
+    }
+    by += 36;
+  }
 
   // A first-timer gets one door. Ten buttons of near-equal weight make the hunt one
   // choice among many for someone who has not yet seen a single fight, and the lair
@@ -1574,7 +1675,9 @@ export function drawMainMenu(
       ui.button(rect(bx, by, buttonW, 42), t('menu.lair'), {
         accent: PALETTE.gold,
         size: 15,
-        sub: t('lair.progress', { owned: meta.unlockedCount, total: meta.unlockableCount }),
+        // The purse sits on the shop's own button: a separate line under the menu ran
+        // into the volume control on a phone once the menu grew an offer row.
+        sub: `${t('unit.souls', { n: Math.floor(meta.souls) })} · ${t('lair.progress', { owned: meta.unlockedCount, total: meta.unlockableCount })}`,
       })
     ) {
       action = 'lair';
@@ -1610,14 +1713,20 @@ export function drawMainMenu(
     by += 48;
   }
 
-  if (ui.button(rect(bx, by, buttonW, 34), t('menu.settings'), { accent: PALETTE.muted, size: 13 })) {
+  // A friend's seed shares the settings row: a thing to do now and then, not a mode.
+  const seedW = showAll ? 110 : 0;
+  const settingsW = buttonW - (seedW > 0 ? seedW + 6 : 0);
+  if (ui.button(rect(bx, by, settingsW, 34), t('menu.settings'), { accent: PALETTE.muted, size: 13 })) {
     action = 'settings';
+  }
+  if (seedW > 0 && ui.button(rect(bx + settingsW + 6, by, seedW, 34), t('challenge.menu'), { accent: '#9fd7ff', size: 12 })) {
+    action = 'seed';
   }
 
   // Banked souls, shown where the shop panel used to be — the shop is its own
   // screen now, since content unlocks need far more room than stat rows did.
   // Not before the first run: "0 souls" is a number with nothing to say yet.
-  if (showLair) {
+  if (showLair && by + 56 < ui.height - 96) {
     ui.text(t('unit.souls', { n: Math.floor(meta.souls) }), ui.width / 2, by + 56, {
       size: 16,
       color: '#cfeaff',
@@ -2438,16 +2547,16 @@ export function drawRoomIntro(ui: Ui, name: string, index: number, progress: num
 }
 
 /**
- * Carnage: the moment a settlement breaks. Same place and fade as the room intro —
- * the two bracket the room — but red, and with the count of what it cost them.
+ * Carnage's big moments — a settlement breaking, a hunter arriving or falling. Same
+ * place and fade as the room intro, so the beats of a room read as one family.
  */
-export function drawSettlementFell(ui: Ui, name: string, kills: number, progress: number): void {
+export function drawCenterBanner(ui: Ui, title: string, sub: string, color: string, progress: number): void {
   const alpha = clamp(progress < 0.15 ? progress / 0.15 : progress > 0.7 ? (1 - progress) / 0.3 : 1, 0, 1);
   // A slight punch in: starts large, settles.
   const punch = 1 + Math.max(0, 0.15 - progress) * 2;
-  ui.fittedText(t('text.settlementFallen'), ui.width / 2, ui.height / 2 - 40, {
+  ui.fittedText(title, ui.width / 2, ui.height / 2 - 40, {
     size: 34 * punch,
-    color: '#d8343c',
+    color,
     align: 'center',
     baseline: 'middle',
     letterSpacing: 6,
@@ -2456,7 +2565,7 @@ export function drawSettlementFell(ui: Ui, name: string, kills: number, progress
     bold: true,
     maxWidth: ui.width - 32,
   });
-  ui.fittedText(`${name.toUpperCase()} · ${t('resultStat.killedHumans').toLowerCase()} ${kills}`, ui.width / 2, ui.height / 2 - 6, {
+  ui.fittedText(sub, ui.width / 2, ui.height / 2 - 6, {
     size: 14,
     color: PALETTE.ink,
     align: 'center',

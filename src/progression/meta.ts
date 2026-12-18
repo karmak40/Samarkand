@@ -15,11 +15,15 @@ import {
 } from './achievements';
 import { ascensionEffects, clampAscension, MAX_ASCENSION } from './ascension';
 import { dailyKey } from './daily';
+import { advanceStreak, liveStreak, newStreak, sanitizeStreak, type StreakState } from './streak';
+import { type AshesState, burnSettlement, newAshes, sanitizeAshes } from './ashes';
 import { type ContentGate, type UnlockCategory } from './gate';
 import { defaultSettings, sanitizeSettings, type Settings } from './settings';
 import { DEFAULT_SPECIES_ID, getSpecies, resolveSpecies, type Species } from './species';
 import { getLesson, LESSONS } from './tutorial';
 import { getUnlock, isContentAvailable, UNLOCKS } from './unlocks';
+import { type NemesisState, sanitizeNemesis } from './nemesis';
+import { tributeFor } from './tribute';
 
 const SAVE_KEY = 'samarkand.save.v1';
 const SAVE_VERSION = 6;
@@ -266,6 +270,14 @@ export interface SaveData {
   muted: boolean;
   /** Wall-clock of the last save, for display only. */
   updatedAt: number;
+  /** The Carnage hunter (see `progression/nemesis.ts`). */
+  nemesis?: NemesisState | null;
+  /** The cult's tribute (see `progression/tribute.ts`). */
+  tribute?: { pending: number; lastSeen: number };
+  /** Nights in a row (see `progression/streak.ts`). */
+  streak?: StreakState;
+  /** Everything ever burned, per land (see `progression/ashes.ts`). */
+  ashes?: AshesState;
 }
 
 /**
@@ -343,6 +355,46 @@ export class MetaProgress implements ContentGate {
   private quests: QuestState = freshQuestState();
   /** Quests the last `recordRun` completed — read once by the results screen. */
   lastQuestsCompleted: QuestDef[] = [];
+  /** Days in a row, and what the last run's day paid for it (0 after the day's first run). */
+  streak: StreakState = newStreak();
+  lastStreakReward = 0;
+  /** The ash map: settlements fallen in each land, ever. */
+  ashes: AshesState = newAshes();
+
+  /** A settlement fell in this land. Saved with the run, at its end. */
+  burnSettlement(biome: 1 | 2 | 3): void {
+    burnSettlement(this.ashes, biome);
+  }
+
+  /** The hunter waiting for the monster, under the Carnage experiment. Null until the first is met. */
+  hunter: NemesisState | null = null;
+
+  /** Tribute gathered and not yet taken. */
+  tributePending = 0;
+  /** When the player was last here, for the tribute. 0 on a profile that has never been saved. */
+  lastSeen = 0;
+
+  /**
+   * Count what the cult gathered since `lastSeen`, and move `lastSeen` up to now.
+   * Only a profile with at least one run behind it has a cult. Returns what was added.
+   */
+  collectTribute(now: number): number {
+    const gathered = this.lastSeen > 0 && this.lifetime.runs > 0 ? tributeFor(now - this.lastSeen, this.lifetime.runs) : 0;
+    this.lastSeen = now;
+    if (gathered > 0) this.tributePending += gathered;
+    this.save();
+    return gathered;
+  }
+
+  /** Bank the pending tribute, doubled if an ad was watched for it. Returns souls added. */
+  takeTribute(multiplier: number): number {
+    const amount = Math.floor(this.tributePending * multiplier);
+    this.tributePending = 0;
+    this.souls += amount;
+    this.lifetime.totalSouls += amount;
+    this.save();
+    return amount;
+  }
 
   /**
    * Presentation and controls.
@@ -808,9 +860,22 @@ export class MetaProgress implements ContentGate {
       l.totalSouls += quest.reward;
     }
 
+    // Nights in a row: the day's first finished run pays for the streak.
+    const now = Date.now();
+    const advanced = advanceStreak(this.streak, dailyKey(now), dailyKey(now - 86_400_000));
+    this.streak = advanced.state;
+    this.lastStreakReward = advanced.reward;
+    this.souls += advanced.reward;
+    l.totalSouls += advanced.reward;
+
     const earned = this.claimAchievements(run, horde, bossRush);
     this.save();
     return earned;
+  }
+
+  /** The streak as of today: 0 once a day has been missed. */
+  streakToday(now = Date.now()): number {
+    return liveStreak(this.streak, dailyKey(now), dailyKey(now - 86_400_000));
   }
 
   /** Today's quests, started over if the day has turned since they were dealt. */
@@ -867,6 +932,10 @@ export class MetaProgress implements ContentGate {
       volume: this.volume,
       muted: this.muted,
       updatedAt: Date.now(),
+      nemesis: this.hunter,
+      tribute: { pending: this.tributePending, lastSeen: this.lastSeen },
+      streak: this.streak,
+      ashes: this.ashes,
     };
     try {
       const json = JSON.stringify(data);
@@ -935,6 +1004,15 @@ export class MetaProgress implements ContentGate {
           : 1;
       this.hordeRecords = sanitizeHordeRecords(data.hordeRecords);
       this.bossRush = sanitizeBossRush(data.bossRush);
+      this.hunter = sanitizeNemesis(data.nemesis);
+      this.streak = sanitizeStreak(data.streak);
+      this.ashes = sanitizeAshes(data.ashes);
+      const tribute = data.tribute;
+      if (tribute && typeof tribute === 'object') {
+        this.tributePending =
+          typeof tribute.pending === 'number' && tribute.pending > 0 ? Math.floor(Math.min(tribute.pending, 100_000)) : 0;
+        this.lastSeen = typeof tribute.lastSeen === 'number' && tribute.lastSeen > 0 ? tribute.lastSeen : 0;
+      }
 
       // Missing on any save older than this feature — defaults to no checkpoint,
       // same as a profile that has never died mid-run.
@@ -1043,6 +1121,10 @@ export class MetaProgress implements ContentGate {
     this.daily = emptyDaily(dailyKey());
     this.quests = freshQuestState();
     this.lifetime = emptyLifetime();
+    this.streak = newStreak();
+    this.ashes = newAshes();
+    this.hunter = null;
+    this.tributePending = 0;
     this.isNewProfile = true;
     try {
       localStorage.removeItem(SAVE_KEY);

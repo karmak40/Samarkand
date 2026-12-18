@@ -22,12 +22,14 @@ import { Combatant, type DeathContext, type Entity } from '../entities/entity';
 import type { Building } from '../entities/building';
 import type { Human, HumanId } from '../entities/human';
 import type { Monster } from '../entities/monster';
+import type { Thrall } from '../entities/thrall';
 import { Pickup, type PickupKind } from '../entities/pickup';
 import { rollBoon } from '../progression/boons';
 import { type ContentGate, OPEN_GATE } from '../progression/gate';
 import { Projectile, type ProjectileConfig } from '../entities/projectile';
 import { type SoundBank } from '../audio/sfx';
 import { DecalLayer, FloatingTextSystem, ParticleSystem } from '../render/effects';
+import { Barks } from './barks';
 import type { RunStats } from '../stats/tracker';
 
 /** Cell size for the broad-phase grid. Roughly 3x a human's diameter. */
@@ -51,6 +53,8 @@ export class World {
   monster!: Monster;
 
   humans: Human[] = [];
+  /** The Contagion card's risen dead (`entities/thrall.ts`). */
+  thralls: Thrall[] = [];
   projectiles: Projectile[] = [];
   buildings: Building[] = [];
   pickups: Pickup[] = [];
@@ -63,6 +67,8 @@ export class World {
 
   readonly particles = new ParticleSystem();
   readonly texts = new FloatingTextSystem();
+  /** What the people shout (`world/barks.ts`) — on screen only, outside the random stream. */
+  readonly barks = new Barks();
   readonly decals = new DecalLayer();
 
   /** Arena rect in world coordinates, including the drawn barrier band. */
@@ -139,6 +145,7 @@ export class World {
     this.bounds = bounds;
     this.wallInset = wallInset;
     this.humans = [];
+    this.thralls = [];
     this.projectiles = [];
     this.buildings = [];
     this.pickups = [];
@@ -1052,6 +1059,7 @@ export class World {
   updateEffects(dt: number): void {
     this.particles.update(dt);
     this.texts.update(dt);
+    this.barks.update(dt);
     this.updateHazards(dt);
     this.updateHolyPressure(dt);
 
@@ -1081,6 +1089,9 @@ export class World {
     }
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       if (!this.projectiles[i]!.alive) this.projectiles.splice(i, 1);
+    }
+    for (let i = this.thralls.length - 1; i >= 0; i--) {
+      if (!this.thralls[i]!.alive) this.thralls.splice(i, 1);
     }
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       if (!this.pickups[i]!.alive) this.pickups.splice(i, 1);
@@ -1113,6 +1124,7 @@ export class World {
     list.length = 0;
     for (const b of this.buildings) list.push(b);
     for (const h of this.humans) list.push(h);
+    for (const thrall of this.thralls) list.push(thrall);
     for (const p of this.pickups) list.push(p);
     list.push(this.monster);
     return list;

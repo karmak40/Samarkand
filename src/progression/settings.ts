@@ -59,9 +59,17 @@ export interface Settings {
   bindings: Record<string, ActionName>;
   /**
    * The Carnage experiment (`world/carnage.ts`): crowds, trampling, settlements that
-   * fall instead of being hunted empty. Campaign runs only; off by default.
+   * fall instead of being hunted empty. Campaign runs only; on by default.
    */
   carnage: boolean;
+  /**
+   * Whether the player has ever chosen `carnage` themselves. Saves from before it
+   * became the default carry `carnage: false` that nobody picked; those take the
+   * new default, a deliberate "off" stays off.
+   */
+  carnageChosen: boolean;
+  /** Short hunt: a campaign run is one land and its lord, not the whole climb (~10 min). */
+  shortHunt: boolean;
 }
 
 export const SHAKE_LEVELS: readonly ShakeLevel[] = ['off', 'low', 'full'];
@@ -97,7 +105,9 @@ export function defaultSettings(): Settings {
     analytics: false,
     analyticsAsked: false,
     bindings: { ...DEFAULT_BINDINGS },
-    carnage: false,
+    carnage: true,
+    carnageChosen: false,
+    shortHunt: false,
   };
 }
 
@@ -125,7 +135,11 @@ export function sanitizeSettings(raw: unknown): Settings {
   if (data.frameCap === 30 || data.frameCap === 60) settings.frameCap = data.frameCap;
   if (typeof data.analytics === 'boolean') settings.analytics = data.analytics;
   if (typeof data.analyticsAsked === 'boolean') settings.analyticsAsked = data.analyticsAsked;
-  if (typeof data.carnage === 'boolean') settings.carnage = data.carnage;
+  if (data.carnageChosen === true) {
+    settings.carnageChosen = true;
+    if (typeof data.carnage === 'boolean') settings.carnage = data.carnage;
+  }
+  if (typeof data.shortHunt === 'boolean') settings.shortHunt = data.shortHunt;
   // A yes is only a yes if it was asked for. A save claiming consent without the
   // question on record (hand-edited, or from an unreleased build that defaulted to
   // on) goes back to asking.

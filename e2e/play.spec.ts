@@ -55,6 +55,7 @@ declare global {
       debugEnterKind(kind: string): boolean;
       debugLoadRoom(depth: number): void;
       debugBuff(): void;
+      meta: { settings: { carnage: boolean } };
     };
   }
 }
@@ -100,37 +101,46 @@ test('fights a settlement without a single error', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('clears a settlement end to end', async ({ page }, testInfo) => {
-  // Playwright's WebKit rasterises canvas in software on Windows and Linux, at roughly
-  // seventy milliseconds a frame. A whole settlement is thousands of frames, so this
-  // one would spend minutes measuring the test rig. WebKit's coverage is the rest of
-  // the file; that a cleared room is the same code in every engine is not in doubt.
-  test.skip(testInfo.project.name === 'webkit', 'too slow under a software rasteriser');
+for (const carnage of [false, true]) {
+  test(`clears a settlement end to end${carnage ? ' (carnage)' : ''}`, async ({ page }, testInfo) => {
+    // Playwright's WebKit rasterises canvas in software on Windows and Linux, at roughly
+    // seventy milliseconds a frame. A whole settlement is thousands of frames, so this
+    // one would spend minutes measuring the test rig. WebKit's coverage is the rest of
+    // the file; that a cleared room is the same code in every engine is not in doubt.
+    test.skip(testInfo.project.name === 'webkit', 'too slow under a software rasteriser');
 
-  const errors = watchForErrors(page);
-  await openGame(page);
+    const errors = watchForErrors(page);
+    await openGame(page);
 
-  const { final, events } = await page.evaluate(async (url) => {
-    const game = window.samarkand;
-    const bot = (await import(url)) as Autoplay;
-    game.debugBeginRun(4242);
-    return bot.autoplay({ ticks: 4000 });
-  }, AUTOPLAY_URL);
+    const { final, events } = await page.evaluate(
+      async ({ url, carnage }) => {
+        const game = window.samarkand;
+        const bot = (await import(url)) as Autoplay;
+        game.meta.settings.carnage = carnage;
+        game.debugBeginRun(4242);
+        return bot.autoplay({ ticks: 4000 });
+      },
+      { url: AUTOPLAY_URL, carnage },
+    );
 
-  // The bot walks to the portal once a settlement falls, so reaching a second stop is
-  // proof the whole loop closed: clear, portal, map, next arena.
-  expect(final.room).toBeGreaterThan(0);
-  // ...and the first settlement fell to the fight, not to the anti-stall guard, which
-  // ends a stuck room by removing its survivors without a kill. A fixed kill count
-  // can't tell those apart — the room's own head count varies, and a five-defender
-  // room cleared honestly used to fail "more than five kills".
-  const cleared = events.find((e): e is ClearedEvent => e.cleared !== undefined);
-  expect(cleared, 'the first settlement never fell').toBeDefined();
-  expect(cleared!.total).toBeGreaterThan(0);
-  expect(cleared!.kills).toBeGreaterThanOrEqual(cleared!.total);
-  expect(final.frameErrors).toBe(0);
-  expect(errors).toEqual([]);
-});
+    // The bot walks to the portal once a settlement falls, so reaching a second stop is
+    // proof the whole loop closed: clear, portal, map, next arena.
+    expect(final.room).toBeGreaterThan(0);
+    // ...and the first settlement fell to the fight, not to the anti-stall guard, which
+    // ends a stuck room by removing its survivors without a kill. A fixed kill count
+    // can't tell those apart — the room's own head count varies, and a five-defender
+    // room cleared honestly used to fail "more than five kills".
+    const cleared = events.find((e): e is ClearedEvent => e.cleared !== undefined);
+    expect(cleared, 'the first settlement never fell').toBeDefined();
+    expect(cleared!.total).toBeGreaterThan(0);
+    // Under Carnage a settlement falls once its garrison is dead and half its people
+    // are: the rest flee rather than die, so the kills cover most of the room, not all.
+    if (carnage) expect(cleared!.kills).toBeGreaterThanOrEqual(Math.floor(cleared!.total * 0.4));
+    else expect(cleared!.kills).toBeGreaterThanOrEqual(cleared!.total);
+    expect(final.frameErrors).toBe(0);
+    expect(errors).toEqual([]);
+  });
+}
 
 test('produces an identical run from the same seed', async ({ page }) => {
   const errors = watchForErrors(page);

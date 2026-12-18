@@ -6,7 +6,7 @@ import {
 } from '../balance';
 import { RNG } from '../core/rng';
 
-export type NodeKind = 'battle' | 'elite' | 'market' | 'cursed' | 'boss';
+export type NodeKind = 'battle' | 'elite' | 'market' | 'cursed' | 'event' | 'boss';
 
 /** One stop on the run. Edges only ever point to the next depth. */
 export interface MapNode {
@@ -170,6 +170,7 @@ function assignKinds(nodes: MapNode[], byDepth: number[][], depths: number, rng:
 
   ensureMinimum(nodes, byDepth, depths, 'market', MIN_SPECIAL_NODES_PER_RUN, rng);
   ensureMinimum(nodes, byDepth, depths, 'elite', MIN_SPECIAL_NODES_PER_RUN, rng);
+  ensureMinimum(nodes, byDepth, depths, 'event', 1, rng);
 }
 
 /** Convert plain fights into `kind` until the map holds at least `wanted` of them. */

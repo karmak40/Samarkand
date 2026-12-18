@@ -20,6 +20,12 @@ export interface AdService {
   isRewardedAdAvailable(): boolean;
   /** Resolves once the ad finishes, fails, or the player backs out of it. */
   showRewardedAd(): Promise<AdResult>;
+  /**
+   * A full-screen ad between runs, if the network has one ready. Resolves when it is
+   * closed — or at once, when there is none. Whether one *should* play is decided by
+   * `ad-policy.ts`, never here.
+   */
+  showInterstitial(): Promise<void>;
 
   /**
    * Lifecycle hooks a portal SDK uses to know what the game is doing, independent of
@@ -53,6 +59,11 @@ export class SimulatedAdService implements AdService {
     return new Promise((resolve) => setTimeout(() => resolve('completed'), this.delayMs));
   }
 
+  showInterstitial(): Promise<void> {
+    console.info('[samarkand] (simulated) interstitial');
+    return new Promise((resolve) => setTimeout(resolve, 300));
+  }
+
   notifyLoadingFinished(): void {}
   notifyGameplayStart(): void {}
   notifyGameplayStop(): void {}
@@ -67,6 +78,10 @@ export class NoAdsService implements AdService {
 
   showRewardedAd(): Promise<AdResult> {
     return Promise.resolve('unavailable');
+  }
+
+  showInterstitial(): Promise<void> {
+    return Promise.resolve();
   }
 
   notifyLoadingFinished(): void {}
@@ -150,6 +165,14 @@ export class CrazyGamesAdService implements AdService {
     });
   }
 
+  showInterstitial(): Promise<void> {
+    const sdk = this.sdk;
+    if (!sdk) return Promise.resolve();
+    return new Promise((resolve) => {
+      sdk.ad.requestAd('midgame', { adFinished: () => resolve(), adError: () => resolve() });
+    });
+  }
+
   notifyLoadingFinished(): void {
     this.sdk?.game.loadingStop();
   }
@@ -173,6 +196,7 @@ interface PokiSdk {
   gameplayStop(): void;
   /** Resolves `true` once the break actually played, `false` if it was skipped or unavailable. */
   rewardedBreak(beforeAd?: () => void): Promise<boolean>;
+  commercialBreak(beforeAd?: () => void): Promise<void>;
 }
 
 declare global {
@@ -210,6 +234,14 @@ export class PokiAdService implements AdService {
     }
   }
 
+  async showInterstitial(): Promise<void> {
+    try {
+      await this.sdk?.commercialBreak();
+    } catch {
+      // A break that fails is a break that did not happen; the game goes on.
+    }
+  }
+
   notifyLoadingFinished(): void {
     this.sdk?.gameLoadingFinished();
   }
@@ -232,6 +264,7 @@ export class PokiAdService implements AdService {
  * inventory, so shipping without an override here means shipping test creatives.
  */
 const TEST_REWARDED_AD_UNIT_ID = 'ca-app-pub-3940256099942544/5224354917';
+const TEST_INTERSTITIAL_AD_UNIT_ID = 'ca-app-pub-3940256099942544/1033173712';
 
 /**
  * Real rewarded ads for the Android build. The Google Mobile Ads SDK glue is behind a
@@ -265,6 +298,13 @@ export class AdMobAdService implements AdService {
 
   private readonly adUnitId = import.meta.env.VITE_ADMOB_REWARDED_UNIT_ID ?? TEST_REWARDED_AD_UNIT_ID;
   private readonly isTesting = !import.meta.env.VITE_ADMOB_REWARDED_UNIT_ID;
+  /**
+   * Interstitials need their own ad unit. A test build uses Google's test one; a real
+   * build without `VITE_ADMOB_INTERSTITIAL_UNIT_ID` shows none rather than test ads.
+   */
+  private readonly interstitialUnitId =
+    import.meta.env.VITE_ADMOB_INTERSTITIAL_UNIT_ID ?? (this.isTesting ? TEST_INTERSTITIAL_AD_UNIT_ID : null);
+  private interstitialLoaded = false;
   private readonly testingDevices = (import.meta.env.VITE_ADMOB_TEST_DEVICE_IDS ?? '')
     .split(',')
     .map((id) => id.trim())
@@ -308,7 +348,45 @@ export class AdMobAdService implements AdService {
       this.loaded = false;
     });
 
+    await mod.AdMob.addListener(mod.InterstitialAdPluginEvents.Loaded, () => {
+      this.interstitialLoaded = true;
+    });
+    await mod.AdMob.addListener(mod.InterstitialAdPluginEvents.FailedToLoad, () => {
+      this.interstitialLoaded = false;
+    });
+
     await this.preload();
+    await this.preloadInterstitial();
+  }
+
+  private async preloadInterstitial(): Promise<void> {
+    if (!this.plugin || !this.interstitialUnitId) return;
+    try {
+      await this.plugin.prepareInterstitial({ adId: this.interstitialUnitId, isTesting: this.isTesting });
+    } catch (error) {
+      console.warn('[samarkand] interstitial failed to preload:', error);
+    }
+  }
+
+  showInterstitial(): Promise<void> {
+    const plugin = this.plugin;
+    const events = this.events;
+    if (!plugin || !events || !this.interstitialLoaded) return Promise.resolve();
+    this.interstitialLoaded = false;
+    return new Promise((resolve) => {
+      let settled = false;
+      const handles: Promise<PluginListenerHandle>[] = [];
+      const settle = (): void => {
+        if (settled) return;
+        settled = true;
+        void Promise.all(handles).then((list) => list.forEach((handle) => void handle.remove()));
+        resolve();
+        void this.preloadInterstitial();
+      };
+      handles.push(plugin.addListener(events.InterstitialAdPluginEvents.Dismissed, settle));
+      handles.push(plugin.addListener(events.InterstitialAdPluginEvents.FailedToShow, settle));
+      plugin.showInterstitial().catch(settle);
+    });
   }
 
   /** Fetches the next ad ahead of time so a dying player never waits on a network call. */
