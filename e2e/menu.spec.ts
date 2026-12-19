@@ -13,6 +13,9 @@ interface Harness {
   resumableRun: { biome: number; room: number } | null;
   menuView: { page: string; confirm: { souls: boolean } | null };
   monster: { level: number; soulsThisRun: number };
+  runMap: { nodes: Array<{ id: number; depth: number; kind: string }> };
+  enterNode(nodeId: number): void;
+  returnToMap(): void;
   meta: {
     souls: number;
     lifetime: { runs: number };
@@ -132,4 +135,72 @@ test('starting over an unfinished hunt banks its souls', async ({ page }) => {
   expect(after.state).not.toBe('results');
   expect(after).toMatchObject({ biome: 1, room: 0, runs: 6, frameErrors: 0 });
   expect(after.souls as number).toBeGreaterThanOrEqual(before.souls + 40);
+});
+
+/** The way out on the pause screen, at 1280x720. */
+const PAUSE_LEAVE = { x: 640, y: 448 };
+/** The button under the map. */
+const MAP_LEAVE = { x: 640, y: 693 };
+
+async function pause(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const game = (window as unknown as { samarkand: Harness }).samarkand;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true }));
+    game.debugFrame(16);
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', key: 'Escape', bubbles: true }));
+    game.debugFrame(16);
+  });
+}
+
+async function startHunt(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const game = (window as unknown as { samarkand: Harness }).samarkand;
+    game.meta.lifetime.runs = 1;
+    game.meta.settings.analyticsAsked = true;
+    game.debugBeginRun(4242);
+    game.monster.soulsThisRun = 40;
+    game.debugFrame(16);
+    game.debugFrame(16);
+  });
+}
+
+test('leaving from the map keeps the hunt, through a reload too', async ({ page }) => {
+  await startHunt(page);
+  // A hunt opens in its first fight; the map comes after it.
+  await page.evaluate(() => {
+    const game = (window as unknown as { samarkand: Harness }).samarkand;
+    game.returnToMap();
+    game.debugFrame(16);
+  });
+  expect(await look(page)).toMatchObject({ state: 'map' });
+  await click(page, MAP_LEAVE);
+  // Not scored: no run counted, no souls banked, and the hunt is there to go back to.
+  expect(await look(page)).toMatchObject({ state: 'menu', runs: 1, souls: 0, frameErrors: 0 });
+
+  await page.reload();
+  await expect(page.locator('#boot')).toHaveClass(/gone/, { timeout: 15_000 });
+  await click(page, FIRST);
+  expect(await look(page)).toMatchObject({ state: 'map', biome: 1, frameErrors: 0 });
+  expect(await page.evaluate(() => (window as unknown as { samarkand: Harness }).samarkand.monster.soulsThisRun)).toBe(40);
+});
+
+test('leaving a fight from the pause screen returns to that fight', async ({ page }) => {
+  await startHunt(page);
+  await page.evaluate(() => {
+    const game = (window as unknown as { samarkand: Harness }).samarkand;
+    // The way a player goes in, so the snapshot is written as it is for one.
+    const { runMap } = game;
+    game.enterNode(runMap.nodes.find((n) => n.depth === 0 && n.kind === 'battle')!.id);
+    game.debugFrame(16);
+  });
+  const fight = await look(page);
+  expect(fight.state).toBe('playing');
+
+  await pause(page);
+  expect(await look(page)).toMatchObject({ state: 'pause' });
+  await click(page, PAUSE_LEAVE);
+  expect(await look(page)).toMatchObject({ state: 'menu', runs: 1 });
+
+  await click(page, FIRST);
+  expect(await look(page)).toMatchObject({ state: 'playing', room: fight.room, runs: 1, frameErrors: 0 });
 });

@@ -146,6 +146,8 @@ export const HR: Record<string, string> = {
   'pause.title': 'PAUZA',
   'pause.resume': 'Nastavi',
   'pause.abandon': 'Napusti pohod',
+  'pause.toMenu': 'Glavni izbornik',
+  'pause.toMenuSub': 'lov se sprema',
   'pause.hint': 'ESC — nastavi',
 
   'roomIntro.label': 'SOBA {n}',

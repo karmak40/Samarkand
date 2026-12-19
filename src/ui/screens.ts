@@ -1993,7 +1993,8 @@ function behaviorLabel(flag: string): string {
 
 export type PauseAction = 'none' | 'resume' | 'menu' | 'settings';
 
-export function drawPause(ui: Ui, touchActive: boolean): PauseAction {
+/** `keepsRun`: leaving saves the run, so the way out is no longer the way to lose it. */
+export function drawPause(ui: Ui, touchActive: boolean, keepsRun: boolean): PauseAction {
   ui.scrim(0.78);
 
   ui.fittedText(t('pause.title'), ui.width / 2, ui.height / 2 - 90, {
@@ -2009,9 +2010,9 @@ export function drawPause(ui: Ui, touchActive: boolean): PauseAction {
   if (ui.button(rect(ui.width / 2 - 120, ui.height / 2 - 30, 240, 48), t('pause.resume'))) {
     action = 'resume';
   }
-  // Settings sit above 'abandon' on purpose. The reason to open this menu mid-run is
+  // Settings sit above the way out on purpose. The reason to open this menu mid-run is
   // usually to turn the camera shake down, and that button must not be next to the
-  // one that throws the run away.
+  // one that, in the Horde, throws the run away.
   if (
     ui.button(rect(ui.width / 2 - 120, ui.height / 2 + 26, 240, 34), t('menu.settings'), {
       accent: PALETTE.gold,
@@ -2021,9 +2022,10 @@ export function drawPause(ui: Ui, touchActive: boolean): PauseAction {
     action = 'settings';
   }
   if (
-    ui.button(rect(ui.width / 2 - 120, ui.height / 2 + 68, 240, 40), t('pause.abandon'), {
+    ui.button(rect(ui.width / 2 - 120, ui.height / 2 + 68, 240, 40), t(keepsRun ? 'pause.toMenu' : 'pause.abandon'), {
       accent: PALETTE.blood,
       size: 14,
+      sub: keepsRun ? t('pause.toMenuSub') : undefined,
     })
   ) {
     action = 'menu';

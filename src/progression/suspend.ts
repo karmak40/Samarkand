@@ -3,7 +3,7 @@ import { type CheckpointBuild, sanitizeCheckpointBuild } from './meta';
 
 /**
  * A campaign run frozen between stops, so the OS killing the app costs a room and
- * not the run.
+ * not the run — and so that a player can go to the menu and come back.
  *
  * On a phone the game is backgrounded constantly — a call, a message, the lock
  * screen — and Android reclaims a backgrounded WebView's process whenever it likes.
@@ -20,7 +20,7 @@ import { type CheckpointBuild, sanitizeCheckpointBuild } from './meta';
  *
  * This is a different thing from the checkpoint (`MetaProgress.checkpoint*`). The
  * checkpoint is a rule of the game — a run that *ended* lets the next one start
- * further in. This is the same run, picked up where the app was taken away from it,
+ * further in. This is the same run, picked up where the player or the OS left it,
  * and it is gone the moment that run is scored.
  *
  * The Horde is not covered: it is one continuous fight with no "between", and its

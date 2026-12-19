@@ -52,7 +52,7 @@ export function nodeKindDescription(kind: NodeKind): string {
 export interface RunMapResult {
   /** Id of the node the player chose to travel to, or -1 for none this frame. */
   picked: number;
-  /** The player asked to abandon the run from here instead of picking a stop. */
+  /** The player asked for the title screen instead of picking a stop. */
   back: boolean;
 }
 
@@ -351,7 +351,7 @@ export function drawRunMap(
     });
   });
 
-  const back = ui.button(rect(ui.width / 2 - 90, ui.height - 44, 180, 34), t('common.back'), {
+  const back = ui.button(rect(ui.width / 2 - 90, ui.height - 44, 180, 34), t('pause.toMenu'), {
     accent: PALETTE.muted,
     size: 13,
   });

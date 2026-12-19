@@ -146,6 +146,8 @@ export const UK: Record<string, string> = {
   'pause.title': 'ПАУЗА',
   'pause.resume': 'Продовжити',
   'pause.abandon': 'Кинути забіг',
+  'pause.toMenu': 'У меню',
+  'pause.toMenuSub': 'полювання збережеться',
   'pause.hint': 'ESC — продовжити',
 
   'roomIntro.label': 'КІМНАТА {n}',

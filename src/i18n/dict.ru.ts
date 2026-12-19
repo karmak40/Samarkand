@@ -146,6 +146,8 @@ export const RU: Record<string, string> = {
   'pause.title': 'ПАУЗА',
   'pause.resume': 'Продолжить',
   'pause.abandon': 'Бросить забег',
+  'pause.toMenu': 'В меню',
+  'pause.toMenuSub': 'охота сохранится',
   'pause.hint': 'ESC — продолжить',
 
   'roomIntro.label': 'КОМНАТА {n}',

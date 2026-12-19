@@ -1155,6 +1155,33 @@ export class Game {
     return this.biomeStartDepth + depth + 1;
   }
 
+  /** Whether going to the title screen keeps this run for later, rather than ending it. */
+  private get canLeaveAndReturn(): boolean {
+    return this.hordeLevel === null && this.suspended?.seed === this.runRng.seed && this.resumableRun !== null;
+  }
+
+  /**
+   * Out to the title screen. The run stays where its last snapshot left it — on the map,
+   * or at the door of the fight being fought — and "Continue" picks it up from there.
+   * It is scored only when it really ends: death, victory, or a new game in its place.
+   *
+   * The Horde has nowhere to come back to, so leaving it ends it, as before.
+   */
+  private leaveRun(): void {
+    if (!this.canLeaveAndReturn) {
+      this.tracker.outcome = 'death';
+      this.tracker.killedBy = t('source.retreat');
+      this.quitting = true;
+      this.finishRun();
+      return;
+    }
+    this.ads.notifyGameplayStop();
+    this.analytics.design(['run', 'leave', this.runMode]);
+    // The room is neither cleared nor lost: coming back starts it again.
+    this.roomProgress = null;
+    this.state = 'menu';
+  }
+
   /** Whether the title screen has a run to offer back, and where it stands. */
   get resumableRun(): { biome: 1 | 2 | 3; room: number } | null {
     const run = this.suspended;
@@ -3198,17 +3225,14 @@ export class Game {
         break;
 
       case 'pause': {
-        const action = drawPause(this.ui, this.touchActive());
+        const action = drawPause(this.ui, this.touchActive(), this.canLeaveAndReturn);
         if (action === 'resume' || this.input.consumePress('pause')) this.state = this.pauseReturnState;
         if (action === 'settings') {
           this.settingsReturnState = 'pause';
           this.state = 'settings';
         }
         if (action === 'menu') {
-          this.tracker.outcome = 'death';
-          this.tracker.killedBy = t('source.retreat');
-          this.quitting = true;
-          this.finishRun();
+          this.leaveRun();
         }
         break;
       }
@@ -3354,13 +3378,9 @@ export class Game {
         if (mapResult.picked >= 0 && reachable.some((node) => node.id === mapResult.picked)) {
           this.enterNode(mapResult.picked);
         } else if (mapResult.back) {
-          // Straight to the title screen, not the results report — this is a "never
-          // mind, get me out" button, not a run worth reading a summary of. The run
-          // still counts for lifetime stats and souls; it just skips the screen.
-          this.tracker.outcome = 'death';
-          this.tracker.killedBy = t('source.retreat');
-          this.quitting = true;
-          this.finishRun();
+          this.leaveRun();
+          // A run that could not be kept was scored just now; this is still a "get me
+          // out" button, not a run worth reading a summary of.
           this.state = 'menu';
         }
         break;

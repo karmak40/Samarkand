@@ -146,6 +146,8 @@ export const DE: Record<string, string> = {
   'pause.title': 'PAUSE',
   'pause.resume': 'Fortsetzen',
   'pause.abandon': 'Lauf abbrechen',
+  'pause.toMenu': 'Zum Menü',
+  'pause.toMenuSub': 'die Jagd wird gespeichert',
   'pause.hint': 'ESC — fortsetzen',
 
   'roomIntro.label': 'RAUM {n}',

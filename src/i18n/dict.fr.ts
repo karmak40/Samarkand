@@ -146,6 +146,8 @@ export const FR: Record<string, string> = {
   'pause.title': 'PAUSE',
   'pause.resume': 'Reprendre',
   'pause.abandon': 'Abandonner la partie',
+  'pause.toMenu': 'Menu principal',
+  'pause.toMenuSub': 'la chasse est sauvegardée',
   'pause.hint': 'ÉCHAP — reprendre',
 
   'roomIntro.label': 'SALLE {n}',
