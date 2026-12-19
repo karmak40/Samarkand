@@ -56,7 +56,6 @@ import {
   drawMenuBackdrop,
   drawCardSelect,
   drawLifetime,
-  drawMainMenu,
   drawMutationSelect,
   drawPause,
   drawResults,
@@ -99,6 +98,7 @@ import {
   nemesisName,
   newNemesis,
 } from './progression/nemesis';
+import { drawMenu, newMenuView } from './ui/menu';
 import { drawTributeOffer } from './ui/tribute';
 import { drawEvent, type EventView } from './ui/event';
 import { pickEvent, resolveChoice, soulsFor } from './progression/events';
@@ -190,6 +190,12 @@ export interface CinemaOptions {
    */
   touchHud?: boolean;
 }
+
+/** A campaign-like run begun from the menu rather than continued. */
+type FreshStart =
+  | { kind: 'new' | 'pact' | 'daily' }
+  | { kind: 'biome'; biome: 2 | 3 }
+  | { kind: 'challenge'; challenge: Challenge };
 
 type GameState =
   | 'menu'
@@ -489,6 +495,9 @@ export class Game {
   private bossKillColor = '#ffe9a8';
   private lastHp = 0;
   private menuTime = 0;
+  private readonly menuView = newMenuView();
+  /** The start waiting behind the menu's "start over?" question. */
+  private pendingStart: FreshStart | null = null;
   /** Which tab and scroll offset the lair screen is showing. */
   private readonly lairView: { category: LairTab; scroll: number } = {
     category: 'card',
@@ -647,6 +656,8 @@ export class Game {
    */
   private resetRunState(seed: number, daily: boolean, species: Species = this.meta.species): void {
     this.ads.notifyGameplayStart();
+    Object.assign(this.menuView, newMenuView());
+    this.pendingStart = null;
     this.isDailyRun = daily;
     this.shortHunt = false;
     this.omensOn = false;
@@ -3067,44 +3078,8 @@ export class Game {
       this.audio.setMuted(this.meta.muted);
       this.ambience.quiet();
 
-      const pactShown = this.pactOffer();
-      const offered = this.pendingChallenge
-        ? { seed: seedLabel(this.pendingChallenge.seed), kills: this.pendingChallenge.kills }
-        : null;
-      const action = this.seedEntryOpen
-        ? 'none'
-        : drawMainMenu(this.ui, this.meta, this.menuTime, this.touchActive(), this.resumableRun, pactShown, offered);
-      if (action === 'challenge' && this.pendingChallenge) {
-        const challenge = this.pendingChallenge;
-        this.pendingChallenge = null;
-        this.beginChallenge(challenge);
-      }
-      if (action === 'seed') this.enterSeed();
-      if (action === 'start') this.beginRun();
-      if (action === 'pact' && pactShown === 'offer') this.watchPact();
-      if (action === 'resume') this.resumeRun();
-      if (action === 'daily') this.beginRun(dailySeed(), true);
-      if (action === 'horde') this.state = 'hordeMenu';
-      if (action === 'bossRush') this.beginBossRush();
-      if (action === 'ascension') {
-        this.ascensionView.scroll = 0;
-        this.state = 'ascension';
-      }
-      if (action === 'bestiary') {
-        Object.assign(this.bestiaryView, newBestiaryView());
-        this.state = 'bestiary';
-      }
-      if (action === 'stats') {
-        this.lifetimeView.scroll = 0;
-        this.state = 'lifetime';
-      }
-      if (action === 'lair') this.state = 'lair';
-      if (action === 'trials') this.state = 'trials';
-      if (action === 'board') this.openBoard('menu', dailyKey());
-      if (action === 'settings') {
-        this.settingsReturnState = 'menu';
-        this.state = 'settings';
-      }
+      if (this.seedEntryOpen) drawMenuBackdrop(this.ui, this.menuTime);
+      else this.runMenu();
       this.applyCursor();
       return;
     }
@@ -3714,12 +3689,132 @@ export class Game {
     this.analytics.design(['challenge', 'start', challenge.kills === null ? 'typed' : 'link']);
   }
 
+  private runMenu(): void {
+    const view = this.menuView;
+    if (this.input.consumePress('pause')) {
+      if (view.confirm) view.confirm = null;
+      else view.page = 'main';
+    }
+    const pending = this.pendingChallenge;
+    const checkpoint = this.meta.canResumeCheckpoint
+      ? { biome: this.meta.checkpointBiome, room: this.meta.checkpointDepth + 1 }
+      : null;
+    const pact = this.pactOffer();
+    const action = drawMenu(this.ui, this.meta, view, this.menuTime, {
+      resume: this.resumableRun ?? checkpoint,
+      pact,
+      challenge: pending ? { seed: seedLabel(pending.seed), kills: pending.kills } : null,
+    });
+
+    switch (action.kind) {
+      case 'continue':
+        if (this.resumableRun) this.resumeRun();
+        else this.beginRun();
+        break;
+      case 'new':
+      case 'daily':
+        this.requestStart({ kind: action.kind });
+        break;
+      case 'biome':
+        this.requestStart({ kind: 'biome', biome: action.biome });
+        break;
+      case 'pact':
+        if (pact === 'offer') this.requestStart({ kind: 'pact' });
+        break;
+      case 'challenge':
+        if (pending) this.requestStart({ kind: 'challenge', challenge: pending });
+        break;
+      case 'confirmed':
+        view.confirm = null;
+        if (this.pendingStart) this.startFresh(this.pendingStart);
+        break;
+      case 'seed':
+        this.enterSeed();
+        break;
+      case 'horde':
+        this.state = 'hordeMenu';
+        break;
+      case 'bossRush':
+        this.beginBossRush();
+        break;
+      case 'ascension':
+        this.ascensionView.scroll = 0;
+        this.state = 'ascension';
+        break;
+      case 'bestiary':
+        Object.assign(this.bestiaryView, newBestiaryView());
+        this.state = 'bestiary';
+        break;
+      case 'stats':
+        this.lifetimeView.scroll = 0;
+        this.state = 'lifetime';
+        break;
+      case 'lair':
+      case 'trials':
+        this.state = action.kind;
+        break;
+      case 'board':
+        this.openBoard('menu', dailyKey());
+        break;
+      case 'settings':
+        this.settingsReturnState = 'menu';
+        this.state = 'settings';
+        break;
+      case 'none':
+        break;
+    }
+  }
+
+  /** Begin a run from the menu, asking first if that ends something worth continuing. */
+  private requestStart(start: FreshStart): void {
+    const unfinished = this.resumableRun !== null;
+    // A daily and a friend's seed leave the campaign's checkpoint where it is.
+    const losesCheckpoint = start.kind !== 'daily' && start.kind !== 'challenge' && this.meta.canResumeCheckpoint;
+    if (!unfinished && !losesCheckpoint) {
+      this.startFresh(start);
+      return;
+    }
+    this.pendingStart = start;
+    this.menuView.confirm = { souls: unfinished };
+  }
+
+  private startFresh(start: FreshStart): void {
+    if (start.kind === 'pact') {
+      this.watchPact();
+      return;
+    }
+    this.retireSuspendedRun();
+    if (start.kind === 'daily') this.beginRun(dailySeed(), true);
+    else if (start.kind === 'challenge') {
+      this.pendingChallenge = null;
+      this.beginChallenge(start.challenge);
+    } else {
+      // From the top of the chosen land: neither the old checkpoint nor a land
+      // picked some other evening may quietly move the start.
+      this.meta.clearCheckpoint();
+      this.meta.chooseStartBiome(start.kind === 'biome' ? start.biome : 1);
+      this.beginRun();
+    }
+  }
+
+  /**
+   * Score the unfinished run as if the player had picked it up and walked out of it:
+   * starting over ends it, but the souls it gathered are already earned.
+   */
+  private retireSuspendedRun(): void {
+    if (!this.resumableRun || !this.resumeRun()) return;
+    this.tracker.outcome = 'death';
+    this.tracker.killedBy = t('source.retreat');
+    this.quitting = true;
+    this.finishRun();
+  }
+
   private enterSeed(): void {
     if (this.seedEntryOpen) return;
     this.seedEntryOpen = true;
     void openSeedEntry().then((seed) => {
       this.seedEntryOpen = false;
-      if (seed !== null && this.state === 'menu') this.beginChallenge({ seed, kills: null });
+      if (seed !== null && this.state === 'menu') this.requestStart({ kind: 'challenge', challenge: { seed, kills: null } });
     });
   }
   /** Free drafts still owed — by the pact or an event — titled as theirs, not as levels. */
@@ -3741,7 +3836,7 @@ export class Game {
         this.reportAdResult(result, 'pact');
         this.pactAd = 'none';
         if (result !== 'completed' || this.state !== 'menu') return;
-        this.beginRun();
+        this.startFresh({ kind: 'new' });
         this.monster.pendingLevels += PACT_CARDS;
         this.giftDrafts = PACT_CARDS;
         this.giftKind = 'pact';
@@ -3977,11 +4072,11 @@ export class Game {
    *
    * Exposed for the Android hardware back button: everywhere else, "back" is already
    * ESC — pausing a run, closing a dropdown, leaving a submenu — but the title screen
-   * has no ESC handler of its own, because there is nothing behind it to return to.
-   * That is also exactly the one place a back press should exit the app instead.
+   * is the one place with nothing behind it, where a back press should exit the app
+   * instead. Its own lists and its "start over?" question are a step further in.
    */
   get atMainMenu(): boolean {
-    return this.state === 'menu';
+    return this.state === 'menu' && this.menuView.page === 'main' && !this.menuView.confirm;
   }
 
   /**
@@ -4108,6 +4203,7 @@ export class Game {
   /** Dev: open one of the menu screens that has no run behind it. */
   debugOpenScreen(screen: 'lifetime' | 'hordeMenu' | 'trials' | 'menu' | 'ascension' | 'bestiary'): void {
     this.lifetimeView.scroll = 0;
+    Object.assign(this.menuView, newMenuView());
     Object.assign(this.bestiaryView, newBestiaryView());
     this.state = screen;
   }
