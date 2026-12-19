@@ -3199,7 +3199,6 @@ export {
   HORDE_TROPHY_CONFIG,
 } from './balance.horde';
 export { HORDE_TROPHIES, SLOW_BELL_INTERVAL_SCALE, SECOND_BREATH_HEAL } from './balance.trophies';
-export { BOSS_RUSH_STAGES, BOSS_RUSH_CONFIG, type BossRushStage } from './balance.bossrush';
 export { SYNERGIES, SYNERGY_TUNING, type SynergyDef } from './balance.synergy';
 export { ASCENSION_RUNGS, ASCENSION_SOUL_BONUS_PER_RUNG, type AscensionRule, type AscensionRung } from './balance.ascension';
 

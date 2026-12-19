@@ -181,7 +181,7 @@ test('ships a complete page shell', async ({ page }) => {
   expect(shell.ogDescription?.length ?? 0).toBeGreaterThan(30);
   expect(shell.twitterCard).toBe('summary');
 
-  // Inline, so the promise that this project ships no asset files still holds.
+  // Inline, so the promise that this project ships no image files still holds.
   expect(shell.icon).toMatch(/^data:image\/svg\+xml,/);
 });
 

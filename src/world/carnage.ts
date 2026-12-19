@@ -18,7 +18,7 @@ import type { PlannedBuilding, PlannedSpawn, RoomPlan } from './roomgen';
  *   the survivors scatter and vanish, the houses catch fire, the exit opens.
  * - **The camera comes closer** and the monster grows a little with every level.
  *
- * Daily, Horde and Boss Rush are left alone: they are compared and ranked between
+ * Daily and Horde are left alone: they are compared and ranked between
  * players, and a switch only some of them have turned on would make that meaningless.
  */
 export const CARNAGE = {

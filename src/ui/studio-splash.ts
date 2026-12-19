@@ -6,7 +6,7 @@
  * from a wide spacing. About 3.7 seconds; any tap or key skips it. A port of
  * Swat Sturm's `IntroSequence.Splash.cs` from Unity's Painter2D to Canvas 2D: same
  * shape, same timeline, same shading — only the strike sound is synthesized here,
- * since this game ships no audio files.
+ * since this game's sound effects are never files.
  *
  * It is its own canvas over the game's rather than a game state: the game boots and
  * draws its first frames underneath, so the splash also hides the load instead of

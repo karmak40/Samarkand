@@ -34,8 +34,6 @@ export interface HudState {
   /** Present only for a Horde run — replaces the room-progress readout with a
    *  survival countdown and wave counter. */
   survival?: SurvivalHud;
-  /** Replaces "room i / n" — the boss rush counts bosses instead. */
-  progressLabel?: string;
 }
 
 export interface SurvivalHud {
@@ -267,7 +265,7 @@ function drawCompactCluster(ui: Ui, state: HudState): void {
       y += 18;
     }
   } else {
-    ui.text(state.progressLabel ?? t('hud.roomProgress', { i: state.roomIndex + 1, n: state.totalRooms }), ui.width / 2, y, {
+    ui.text(t('hud.roomProgress', { i: state.roomIndex + 1, n: state.totalRooms }), ui.width / 2, y, {
       size: 10,
       color: PALETTE.muted,
       align: 'center',
@@ -572,7 +570,7 @@ function drawProgress(ui: Ui, state: HudState): void {
     return;
   }
 
-  ui.text(state.progressLabel ?? t('hud.roomProgress', { i: state.roomIndex + 1, n: state.totalRooms }), cx, 46, {
+  ui.text(t('hud.roomProgress', { i: state.roomIndex + 1, n: state.totalRooms }), cx, 46, {
     size: 11,
     color: PALETTE.muted,
     align: 'center',

@@ -1,4 +1,3 @@
-import { BOSS_RUSH_STAGES } from '../balance';
 import { leaderboardAvailable } from '../core/leaderboard';
 import { t } from '../i18n';
 import { ASHES, totalBurned, towersFallen } from '../progression/ashes';
@@ -29,7 +28,7 @@ export type MenuAction =
   | { kind: 'challenge' }
   | { kind: 'pact' }
   | { kind: 'confirmed' }
-  | { kind: 'horde' | 'bossRush' | 'ascension' | 'seed' }
+  | { kind: 'horde' | 'ascension' | 'seed' }
   | { kind: 'lair' | 'settings' | 'stats' | 'trials' | 'bestiary' | 'board' };
 
 export interface MenuView {
@@ -183,14 +182,6 @@ function drawModes(ui: Ui, meta: MetaProgress, view: MenuView, context: MenuCont
       ...(leaderboardAvailable() ? { side: { label: t('menu.board'), action: { kind: 'board' } as const } } : {}),
     },
     { label: t('menu.horde'), sub: t('menu.hordeSub'), action: { kind: 'horde' } },
-    {
-      label: t('menu.bossRush'),
-      sub:
-        meta.bossRush.bestDefeated > 0
-          ? `${t('menu.bossRushSub')} · ${t('bossRush.menuSub', { n: meta.bossRush.bestDefeated, total: BOSS_RUSH_STAGES.length })}`
-          : t('menu.bossRushSub'),
-      action: { kind: 'bossRush' },
-    },
   ];
   // A rung above zero is always the whole climb from the first land (see
   // `Game.beginRun`), so a later start is only there to pick on rung 0.

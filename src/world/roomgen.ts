@@ -138,8 +138,6 @@ export interface RoomPressure {
   enemyBudget?: number;
   /** Replaces `REINFORCEMENT_WAVE.chance`. */
   reinforcementChance?: number;
-  /** A boss room fields this boss instead of rolling its biome's pool — the boss rush. */
-  bossId?: HumanId;
 }
 
 export function generateRoom(
@@ -277,7 +275,7 @@ export function generateRoom(
   // rolled; the first biome's and the Cathedral's each come from their own pool.
   const bossId: HumanId | null =
     kind === 'boss'
-      ? pressure.bossId ?? (biome === 3
+      ? (biome === 3
         ? rng.pickWeighted(
             Object.keys(CATHEDRAL_BOSS_WEIGHTS) as HumanId[],
             (id) => CATHEDRAL_BOSS_WEIGHTS[id] ?? 0,

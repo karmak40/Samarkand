@@ -723,8 +723,6 @@ export function drawResults(
     earned: readonly AchievementDef[];
     /** Set only for a Horde run — swaps the "N settlements" copy for wave/level wording. */
     horde?: { level: number; wave: number; newRecord?: boolean; endless?: boolean; seconds?: number };
-    /** Set only for a boss rush: bosses felled out of how many. */
-    bossRush?: { defeated: number; total: number; newRecord?: boolean };
     /** The rung the run was played on, and the rung its victory opened, if any. */
     ascension?: { level: number; opened: number | null };
     doubleSouls?: DoubleSoulsState;
@@ -759,11 +757,9 @@ export function drawResults(
   const title =
     victory && context.horde
       ? t('results.hordeVictoryTitle')
-      : victory && context.bossRush
-        ? t('results.bossRushVictoryTitle')
-        : victory
-          ? t('results.victoryTitle')
-          : t('results.defeatTitle');
+      : victory
+        ? t('results.victoryTitle')
+        : t('results.defeatTitle');
   const accent = victory ? PALETTE.gold : PALETTE.blood;
 
   ui.fittedText(title, ui.width / 2, 56, {
@@ -775,12 +771,7 @@ export function drawResults(
     maxWidth: ui.width - 48,
   });
 
-  const killer = tracker.killedBy || t('results.unknown');
-  const subtitle = context.bossRush
-    ? victory
-      ? t('results.bossRushVictorySubtitle', { time: formatTime(tracker.elapsed) })
-      : t('results.bossRushDefeatSubtitle', { killer, n: context.bossRush.defeated, total: context.bossRush.total })
-    : context.horde?.endless
+  const subtitle = context.horde?.endless
       ? t('results.hordeEndlessSubtitle', { time: formatTime(context.horde.seconds ?? 0), wave: context.horde.wave })
       : context.horde
     ? victory
@@ -803,16 +794,6 @@ export function drawResults(
   const opened = context.ascension?.opened ?? null;
   if (opened !== null) {
     ui.fittedText(t('results.ascensionOpened', { level: opened }), ui.width / 2, 108, {
-      size: 13,
-      color: PALETTE.gold,
-      align: 'center',
-      baseline: 'middle',
-      bold: true,
-      letterSpacing: 2,
-      maxWidth: ui.width - 48,
-    });
-  } else if (context.bossRush?.newRecord) {
-    ui.fittedText(t('results.bossRushRecord'), ui.width / 2, 108, {
       size: 13,
       color: PALETTE.gold,
       align: 'center',

@@ -48,11 +48,11 @@ const MAX_VOICES = 36;
 const FALLOFF = 900;
 
 /**
- * Procedural audio.
+ * Procedural sound effects, and the mixer everything goes through.
  *
- * Same principle as the visuals: nothing is loaded, everything is synthesised at
- * play time from oscillators and filtered noise. That keeps the build asset-free
- * and lets a sound be re-tuned by editing numbers rather than re-recording.
+ * Same principle as the visuals: every sound effect is synthesised at play time from
+ * oscillators and filtered noise, so it can be re-tuned by editing numbers rather than
+ * re-recording. The one thing loaded from files is the score — see `Music`.
  *
  * The context cannot start before a user gesture, so every call is a no-op until
  * `unlock()` runs — the menu's first click does it.
@@ -96,7 +96,7 @@ export class AudioEngine {
     return this.muted;
   }
 
-  /** Raw context, for subsystems that build their own graphs (the ambience drone). */
+  /** Raw context, for subsystems that build their own graphs (the music). */
   get context(): AudioContext | null {
     return this.ctx;
   }
@@ -158,10 +158,9 @@ export class AudioEngine {
       sfx.gain.value = 2.6;
       sfx.connect(this.master);
 
-      // The drone is a bed, not a layer you notice. Kept well under the effects so
-      // an attack transient always reads over it.
+      // Kept under the effects, so an attack transient always reads over the score.
       const music = this.ctx.createGain();
-      music.gain.value = 0.5;
+      music.gain.value = 0.28;
       music.connect(this.master);
 
       this.buses = { sfx, music };
@@ -169,6 +168,14 @@ export class AudioEngine {
     }
 
     if (this.ctx.state === 'suspended') void this.ctx.resume();
+  }
+
+  /** Stop the clock while the page is out of sight, and pick up where it was on return. */
+  setHidden(hidden: boolean): void {
+    if (!this.ctx) return;
+    const change = hidden ? this.ctx.suspend() : this.ctx.resume();
+    // A refusal (no gesture yet, a closed context) sorts itself out on the next gesture.
+    change.catch(() => undefined);
   }
 
   setVolume(value: number): void {

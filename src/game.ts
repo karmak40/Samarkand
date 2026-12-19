@@ -1,10 +1,8 @@
 import { Capacitor } from '@capacitor/core';
-import { Ambience } from './audio/ambience';
+import { Music, type MusicScene } from './audio/music';
 import { AudioEngine } from './audio/engine';
 import { SoundBank } from './audio/sfx';
 import {
-  BOSS_RUSH_CONFIG,
-  BOSS_RUSH_STAGES,
   BUILDING_HP_SCALE_PER_ROOM_INDEX,
   DOUBLE_SOULS_MIN_EARNED,
   HORDE_ENDLESS,
@@ -236,8 +234,14 @@ export class Game {
 
   private readonly audio = new AudioEngine();
   private readonly sound = new SoundBank(this.audio);
-  private readonly ambience = new Ambience(this.audio);
-  /** Recent damage taken, decaying — one of the inputs to the ambience mix. */
+  private readonly music = new Music(this.audio);
+  /** What the score is playing; screens opened over a run leave it as it was. */
+  private musicScene: MusicScene = 'menu';
+  /** Tension and danger as of the last simulated frame. */
+  private musicHeat = { tension: 0, danger: 0 };
+  /** An ad is on screen. It has its own sound, so the music stops for it. */
+  private adPlaying = false;
+  /** Recent damage taken, decaying — one of the inputs to the music. */
   private heat = 0;
   /** Whether a boss is alive in the current room, refreshed once per `step()`. */
   private bossAlive = false;
@@ -408,16 +412,9 @@ export class Game {
   /** The trophies on offer while `state === 'trophy'`. */
   private pendingTrophies: SkillCard[] = [];
 
-  // --- boss rush --------------------------------------------------------------
-  /** Non-null exactly while a boss rush is active: the stage being fought. */
-  private bossRushStage: number | null = null;
-  /** Bosses felled this rush. */
-  private bossRushDefeated = 0;
-  /** Whether the boss rush just scored beat the best one. */
-  private bossRushNewRecord = false;
   /**
-   * Where a level draft returns once spent, when it was opened before a fight
-   * rather than at the portal after one — the boss rush drafts going in.
+   * Where a level draft returns once spent, when it was opened outside a cleared
+   * room — a map event's gift, or the pact at the start of a run.
    */
   private draftResumeState: GameState | null = null;
 
@@ -561,7 +558,7 @@ export class Game {
       this.audio.unlock();
       this.audio.setVolume(this.meta.volume);
       this.audio.setMuted(this.meta.muted);
-      this.ambience.start();
+      this.music.start();
     };
     for (const event of ['pointerdown', 'keydown'] as const) {
       window.addEventListener(event, unlock, { passive: true });
@@ -622,6 +619,8 @@ export class Game {
 
     window.addEventListener('blur', pause);
     document.addEventListener('visibilitychange', () => {
+      // Music must not play on from a phone's pocket or a tab nobody is looking at.
+      this.audio.setHidden(document.hidden);
       if (document.hidden) {
         pause();
         // The cult counts from the moment the player left, not from the last save.
@@ -692,7 +691,6 @@ export class Game {
     this.cardsReturnState = null;
     this.draftResumeState = null;
     this.hordeLevel = null;
-    this.bossRushStage = null;
     this.hordeEvents = new HordeEvents();
     this.hordeChampions = [];
     this.cardAdRerollPending = false;
@@ -730,8 +728,7 @@ export class Game {
   }
 
   /** The top level of every progression path: which mode this run is. */
-  private get runMode(): 'campaign' | 'daily' | 'horde' | 'bossrush' {
-    if (this.bossRushStage !== null) return 'bossrush';
+  private get runMode(): 'campaign' | 'daily' | 'horde' {
     return this.hordeLevel !== null ? 'horde' : this.isDailyRun ? 'daily' : 'campaign';
   }
 
@@ -748,7 +745,7 @@ export class Game {
 
   private reportRunStart(): void {
     this.analytics.progression('start', this.runProgress);
-    const where = this.hordeLevel !== null || this.bossRushStage !== null ? 'arena' : biomeTag(this.biome);
+    const where = this.hordeLevel !== null ? 'arena' : biomeTag(this.biome);
     this.analytics.design(['run', 'start', this.runMode, this.meta.speciesId, where]);
     if (this.ascension.level > 0) this.analytics.design(['run', 'ascension', `rung${this.ascension.level}`]);
     if (this.weekly) this.analytics.design(['run', 'weekly', this.weekly.id]);
@@ -989,84 +986,6 @@ export class Game {
     this.reportRunStart();
   }
 
-  // ---- boss rush -------------------------------------------------------------
-
-  /**
-   * Start a boss rush: every boss in campaign order (`BOSS_RUSH_STAGES`), each in a
-   * boss arena of its own biome. The body arrives with a few levels banked and
-   * drafts them before the first fight; see `advanceBossRush` for what happens
-   * between bosses.
-   */
-  private beginBossRush(stage = 0): void {
-    this.resetRunState((Math.random() * 0xffffffff) >>> 0, false);
-    this.bossRushStage = 0;
-    this.bossRushDefeated = 0;
-    this.totalRunRooms = BOSS_RUSH_STAGES.length;
-    // A rush body arrives without a biome behind it — see `BOSS_RUSH_CONFIG`.
-    this.ascension = { ...this.ascension, enemyDamage: BOSS_RUSH_CONFIG.enemyDamage, bossHp: BOSS_RUSH_CONFIG.bossHp };
-    this.monster.stats.addModifier({ key: 'maxHp', flat: BOSS_RUSH_CONFIG.monsterMaxHpBonus, source: t('bossRush.source') });
-    this.monster.syncMaxHp(true);
-    this.monster.hp = this.monster.maxHp;
-    // A debug start further in gets the levels the earlier bosses would have paid.
-    this.bankLevels(BOSS_RUSH_CONFIG.startLevels + stage * (BOSS_RUSH_CONFIG.levelsPerBoss + 1));
-    this.bossRushDefeated = stage;
-    this.enterBossRushStage(stage);
-    this.reportRunStart();
-  }
-
-  /** Grant levels without the souls behind them: drafted like any banked level. */
-  private bankLevels(n: number): void {
-    this.monster.level += n;
-    this.monster.pendingLevels += n;
-  }
-
-  /** Build stage `index`'s arena and drop the monster in, drafting any banked levels first. */
-  private enterBossRushStage(index: number): void {
-    const stage = BOSS_RUSH_STAGES[index];
-    if (!stage) return;
-    this.bossRushStage = index;
-    this.biome = stage.biome;
-    const rolled = generateRoom(stage.depth, this.runRng.fork(), 'boss', stage.biome, { bossId: stage.boss });
-    // The boss alone. A campaign boss room's garrison — turrets, archers, riders —
-    // is a test of a whole biome's build; thrown at a rush build of a few drafts it
-    // killed the monster before it reached the boss. Escorts a boss summons itself
-    // are part of its fight and still come.
-    const plan: RoomPlan = { ...rolled, spawns: rolled.spawns.filter((s) => s.id === stage.boss), reinforcements: [] };
-    this.enterArena(plan, stage.depth);
-    this.state = 'playing';
-    this.roomProgress = ['bossrush', `boss${index + 1}`];
-    this.analytics.progression('start', this.roomProgress);
-    // Spent before the fight, then straight back into it.
-    if (this.monster.pendingLevels > 0) {
-      this.draftResumeState = 'playing';
-      if (!this.offerCards()) this.draftResumeState = null;
-    }
-  }
-
-  /**
-   * A boss is down and the portal taken: pay for it, then the next — or the end.
-   * Takes over from `returnToMap`, which is where a campaign room hands back.
-   */
-  private advanceBossRush(): void {
-    const stage = this.bossRushStage;
-    if (stage === null) return;
-    this.bossRushDefeated = stage + 1;
-    const bonus = BOSS_RUSH_CONFIG.soulsPerBoss;
-    this.monster.souls += bonus;
-    this.monster.soulsThisRun += bonus;
-
-    if (stage + 1 >= BOSS_RUSH_STAGES.length) {
-      this.tracker.outcome = 'victory';
-      this.sound.victory();
-      this.finishRun();
-      return;
-    }
-
-    this.monster.heal(this.monster.maxHp * BOSS_RUSH_CONFIG.healBetween, this.world, t('bossRush.breath'));
-    this.bankLevels(BOSS_RUSH_CONFIG.levelsPerBoss);
-    this.enterBossRushStage(stage + 1);
-  }
-
   // ---- map navigation ------------------------------------------------------
 
   /** The arena plan for wherever the player currently is, if it is a fight. */
@@ -1123,10 +1042,6 @@ export class Game {
    * directly) actually finishes it.
    */
   private returnToMap(): void {
-    if (this.bossRushStage !== null) {
-      this.advanceBossRush();
-      return;
-    }
     const node = this.currentNodeId !== null ? this.runMap.nodes[this.currentNodeId] : null;
 
     // Every third room cleared becomes the checkpoint the next run resumes
@@ -1189,9 +1104,8 @@ export class Game {
    * `progression/suspend.ts`. `pendingNodeId` names a fight being entered.
    */
   private suspendRun(pendingNodeId: number | null): void {
-    // The Horde and the boss rush have no "between" to resume from, and a promo
-    // take is not a run.
-    if (this.hordeLevel !== null || this.bossRushStage !== null || this.cinema.active || this.monster.hp <= 0) return;
+    // The Horde has no "between" to resume from, and a promo take is not a run.
+    if (this.hordeLevel !== null || this.cinema.active || this.monster.hp <= 0) return;
     const run: SuspendedRun = {
       version: 1,
       seed: this.runRng.seed,
@@ -1911,8 +1825,8 @@ export class Game {
   private completeRoom(): void {
     this.tracker.endRoom(this.monster.healthFraction);
     // One more ember on the ash map. Campaign and daily lands only: the Horde's arena
-    // and the boss rush are not places on it.
-    if (this.hordeLevel === null && this.bossRushStage === null && !this.cinema.active) {
+    // is not a place on it.
+    if (this.hordeLevel === null && !this.cinema.active) {
       this.meta.burnSettlement(this.biome);
     }
     if (this.roomProgress) {
@@ -1924,11 +1838,7 @@ export class Game {
 
     // Skill cards come from levelling, which the player spends whenever they like.
     // Depth only gates evolution, which is a bigger, rarer decision.
-    const evolve =
-      this.bossRushStage !== null
-        ? BOSS_RUSH_CONFIG.mutationAfter.includes(this.bossRushStage)
-        : isEvolutionRoom(this.roomIndex);
-    if (evolve) {
+    if (isEvolutionRoom(this.roomIndex)) {
       this.pendingMutations = drawMutations(
         this.runRng,
         this.monster.mutations,
@@ -2200,9 +2110,9 @@ export class Game {
       this.analytics.design(['nemesis', 'won', `rank${this.meta.hunter.rank}`]);
     }
     this.nemesisHuman = null;
-    // Scored, so nothing is left to resume. A Horde run or a boss rush never wrote a
+    // Scored, so nothing is left to resume. A Horde run never wrote a
     // snapshot, and must not wipe the campaign run that may be waiting behind it.
-    if (this.hordeLevel === null && this.bossRushStage === null) {
+    if (this.hordeLevel === null) {
       clearSuspendedRun();
       this.suspended = null;
     }
@@ -2223,18 +2133,13 @@ export class Game {
           kills: this.tracker.totalKills,
         })
       : false;
-    const bossRush =
-      this.bossRushStage !== null ? { defeated: this.bossRushDefeated, total: BOSS_RUSH_STAGES.length } : undefined;
-    this.bossRushNewRecord = bossRush
-      ? this.meta.recordBossRushResult(bossRush.defeated, Math.round(this.tracker.elapsed))
-      : false;
     // Any campaign victory climbs the ladder, a daily's included — the first one
     // is what opens it.
     this.ascensionOpened =
-      !horde && !bossRush && this.tracker.outcome === 'victory'
+      !horde && this.tracker.outcome === 'victory'
         ? this.meta.recordAscensionVictory(this.ascension.level)
         : null;
-    this.earnedTrials = this.meta.recordRun(this.tracker, earned, { daily: this.isDailyRun, horde, bossRush });
+    this.earnedTrials = this.meta.recordRun(this.tracker, earned, { daily: this.isDailyRun, horde });
     this.reportRunEnd(earned);
     // The second helping is offered for what the run actually banked, and only where
     // an ad can be delivered: a button that can't keep its promise is not offered.
@@ -2278,14 +2183,11 @@ export class Game {
     const score =
       this.hordeLevel !== null
         ? Math.floor(this.hordeElapsed)
-        : this.bossRushStage !== null
-          ? this.bossRushDefeated
-          : this.tracker.roomsCleared;
+        : this.tracker.roomsCleared;
     a.progression(status, this.runProgress, score);
     a.design(['run', 'end', this.runMode, outcome], Math.round(this.tracker.elapsed));
     if (outcome === 'death') a.design(['run', 'killer', this.runMode, this.tracker.killerId || 'unknown']);
     if (this.hordeLevel !== null) a.design(['horde', 'wave', this.runProgress[1]!], this.hordeWaveNumber);
-    if (this.bossRushStage !== null) a.design(['bossrush', 'defeated'], this.bossRushDefeated);
     a.resource('source', 'souls', soulsEarned, 'run', this.runMode);
     for (const trial of this.earnedTrials) a.design(['trial', trial.id]);
     // Real players' hardware, which is the thing the two dev machines can't show.
@@ -2352,6 +2254,7 @@ export class Game {
 
     try {
       this.applySettings();
+      this.updateMusic();
       this.renderer.syncCamera(this.camera);
       // Only the arena turns a touch into a stick and buttons; every other screen
       // needs a touch to keep behaving like a click, or none of the existing menus
@@ -2468,7 +2371,6 @@ export class Game {
         }
         // Between-stop screens have no world behind them; only their own clock runs.
         this.mapTime += delta;
-        this.ambience.update(0.05, 0);
         return;
 
       case 'cards':
@@ -2552,7 +2454,56 @@ export class Game {
     const danger = this.monster.alive ? Math.max(0, 1 - this.monster.healthFraction / 0.35) : 0;
     const boss = !this.exitReady && this.bossAlive;
 
-    this.ambience.update(tension, danger, boss);
+    this.musicHeat = { tension, danger };
+    this.musicScene = boss ? 'boss' : 'fight';
+  }
+
+  /**
+   * Tell the score which screen this is. Runs every frame, whatever the state; a screen
+   * that can be opened from several places (settings, a draft) keeps what was playing.
+   */
+  private updateMusic(): void {
+    let held = false;
+    switch (this.state) {
+      case 'menu':
+      case 'lair':
+      case 'trials':
+      case 'board':
+      case 'lifetime':
+      case 'bestiary':
+      case 'hordeMenu':
+      case 'ascension':
+      case 'results':
+        this.musicScene = 'menu';
+        break;
+      case 'map':
+      case 'market':
+      case 'cursed':
+      case 'event':
+        this.musicScene = 'road';
+        break;
+      case 'pause':
+      case 'settings':
+      case 'cards':
+      case 'trophy':
+      case 'mutation':
+      case 'revive':
+        held = this.musicScene !== 'menu';
+        break;
+      case 'playing':
+      case 'hordePlaying':
+        // The simulation sets the scene itself, see `updateAudio`.
+        break;
+    }
+    this.music.update({ scene: this.adPlaying ? 'silence' : this.musicScene, ...this.musicHeat, held });
+  }
+
+  /** Every ad goes through here, so the music is silent for exactly as long as it runs. */
+  private duringAd<T>(ad: Promise<T>): Promise<T> {
+    this.adPlaying = true;
+    return ad.finally(() => {
+      this.adPlaying = false;
+    });
   }
 
   /** How far the picture is behind the last step. Holds still along with a paused fight. */
@@ -3057,8 +3008,7 @@ export class Game {
       if (answer === 'double' && this.tributeAd === 'offer') {
         this.tributeAd = 'watching';
         this.analytics.ad('show', 'tribute', this.ads.sdkName);
-        this.ads
-          .showRewardedAd()
+        this.duringAd(this.ads.showRewardedAd())
           .then((result) => {
             this.reportAdResult(result, 'tribute');
             if (result === 'completed') this.bankTribute(2);
@@ -3076,7 +3026,6 @@ export class Game {
       // The menu widget edits the profile directly; push the result into the mix.
       this.audio.setVolume(this.meta.volume);
       this.audio.setMuted(this.meta.muted);
-      this.ambience.quiet();
 
       if (this.seedEntryOpen) drawMenuBackdrop(this.ui, this.menuTime);
       else this.runMenu();
@@ -3208,10 +3157,6 @@ export class Game {
                 objective: this.hordeEvents.objective(),
               }
             : undefined,
-        progressLabel:
-          this.bossRushStage !== null
-            ? t('bossRush.progress', { i: this.bossRushStage + 1, n: BOSS_RUSH_STAGES.length })
-            : undefined,
       });
 
       if (this.roomIntroTimer > 0 && this.bossKillElapsed === null && !this.cinema.hideHud) {
@@ -3277,8 +3222,7 @@ export class Game {
           // A real network's promise is more likely to reject on failure than resolve
           // with a sentinel — caught the same way, so a rejected ad ends the run
           // instead of leaving the offer screen stuck waiting forever.
-          this.ads
-            .showRewardedAd()
+          this.duringAd(this.ads.showRewardedAd())
             .then((result) => this.resolveRevive(result))
             .catch(() => this.resolveRevive('unavailable'));
         }
@@ -3303,10 +3247,6 @@ export class Game {
                   seconds: this.hordeElapsed,
                 }
               : undefined,
-          bossRush:
-            this.bossRushStage !== null
-              ? { defeated: this.bossRushDefeated, total: BOSS_RUSH_STAGES.length, newRecord: this.bossRushNewRecord }
-              : undefined,
           ascension: { level: this.ascension.level, opened: this.ascensionOpened },
           doubleSouls: this.doubleSouls,
           quests: this.meta.lastQuestsCompleted,
@@ -3328,8 +3268,7 @@ export class Game {
         if (action === 'double' && this.doubleSouls === 'offer') {
           this.doubleSouls = 'watching';
           this.analytics.ad('show', 'double_souls', this.ads.sdkName);
-          this.ads
-            .showRewardedAd()
+          this.duringAd(this.ads.showRewardedAd())
             .then((result) => this.resolveDoubleSouls(result))
             .catch(() => this.resolveDoubleSouls('unavailable'));
         }
@@ -3344,8 +3283,7 @@ export class Game {
               this.state = 'menu';
               return;
             }
-            if (this.bossRushStage !== null) this.beginBossRush();
-            else if (this.hordeLevel !== null) this.beginHordeRun(this.hordeLevel);
+            if (this.hordeLevel !== null) this.beginHordeRun(this.hordeLevel);
             else if (this.isDailyRun) this.beginRun(dailySeed(), true);
             else if (this.challengeRun) this.beginChallenge(this.challengeRun);
             else this.beginRun();
@@ -3355,7 +3293,7 @@ export class Game {
             // banked, and the next thing waits for the ad to close.
             this.interstitialPlaying = true;
             this.analytics.design(['ad', 'interstitial', 'show']);
-            void this.ads.showInterstitial().finally(() => {
+            void this.duringAd(this.ads.showInterstitial()).finally(() => {
               this.interstitialPlaying = false;
               this.runsSinceInterstitial = 0;
               this.lastInterstitialMs = performance.now();
@@ -3505,8 +3443,7 @@ export class Game {
     ) {
       this.cardAdRerollPending = true;
       this.analytics.ad('show', 'reroll', this.ads.sdkName);
-      this.ads
-        .showRewardedAd()
+      this.duringAd(this.ads.showRewardedAd())
         .then((adResult) => this.resolveCardAdReroll(adResult))
         .catch(() => this.resolveCardAdReroll('unavailable'));
       return;
@@ -3538,7 +3475,7 @@ export class Game {
     // Several levels can be banked at once; keep drafting until they are spent.
     if (this.monster.pendingLevels > 0 && this.offerCards()) return;
 
-    // A draft opened going into a fight (the boss rush) goes back to that fight.
+    // A gift draft (an event, the pact) goes back to the screen it was opened on.
     if (this.draftResumeState !== null) {
       this.state = this.draftResumeState;
       this.draftResumeState = null;
@@ -3734,9 +3671,6 @@ export class Game {
       case 'horde':
         this.state = 'hordeMenu';
         break;
-      case 'bossRush':
-        this.beginBossRush();
-        break;
       case 'ascension':
         this.ascensionView.scroll = 0;
         this.state = 'ascension';
@@ -3830,8 +3764,7 @@ export class Game {
   private watchPact(): void {
     this.pactAd = 'watching';
     this.analytics.ad('show', 'pact', this.ads.sdkName);
-    this.ads
-      .showRewardedAd()
+    this.duringAd(this.ads.showRewardedAd())
       .then((result) => {
         this.reportAdResult(result, 'pact');
         this.pactAd = 'none';
@@ -4152,11 +4085,6 @@ export class Game {
     return this.tracker.seed;
   }
 
-  /** Dev: start a boss rush, optionally at a later stage with the levels it would have paid. */
-  debugStartBossRush(stage = 0): void {
-    this.beginBossRush(clamp(Math.round(stage), 0, BOSS_RUSH_STAGES.length - 1));
-  }
-
   /** Dev: announce a Horde arena event now. */
   debugHordeEvent(kind?: HordeEventKind): void {
     if (this.hordeLevel !== null) this.hordeEvents.forceNext(kind);
@@ -4326,8 +4254,6 @@ export class Game {
       hordeEventLog: this.hordeEvents.log,
       convoyCarts: this.hordeEvents.convoyCarts.length,
       hordeChampions: this.hordeChampions.filter((h) => h.alive).length,
-      bossRushStage: this.bossRushStage,
-      bossRushDefeated: this.bossRushDefeated,
       humansAlive: this.world ? this.world.livingHumans : 0,
       humansTotal: this.humansAtRoomStart,
       hp: this.monster ? Math.round(this.monster.hp) : 0,
@@ -4355,6 +4281,7 @@ export class Game {
           }))
         : [],
       audio: this.audio.debugInfo(),
+      music: { scene: this.musicScene, ...this.music.debugInfo() },
       node: this.currentNodeId !== null ? this.runMap.nodes[this.currentNodeId]!.kind : null,
       options: this.runMap
         ? reachableFrom(this.runMap, this.currentNodeId)
